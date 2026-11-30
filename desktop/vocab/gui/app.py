@@ -15,11 +15,12 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMainWin
                                QStackedWidget)
 
 from .. import __version__
-from .. import glosses
+from .. import glosses, reminder
 from ..migrate import import_score_csv
 from ..store import APP_ROOT, Store
 from .about import AboutDialog
 from .home import HomePage
+from .reminder_dialog import ReminderDialog
 from .stats_page import CorpusStatsPage, StatsPage
 from .study import StudyPage
 
@@ -128,6 +129,11 @@ class MainWindow(QMainWindow):
         exp_gloss = QAction("&Export glosses…", self)
         exp_gloss.triggered.connect(self.export_glosses)
         file_menu.addAction(exp_gloss)
+        file_menu.addSeparator()
+        remind = QAction("Daily &reminder…", self)
+        remind.setToolTip("A notification when you have words to review, even when Vocab is closed.")
+        remind.triggered.connect(lambda: ReminderDialog(self.store, self).exec())
+        file_menu.addAction(remind)
         file_menu.addSeparator()
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut(QKeySequence.Quit)
@@ -266,12 +272,16 @@ def main(argv=None) -> int:
                     help="a .vocabdeck file to import (e.g. when opened from Explorer)")
     ap.add_argument("--self-test", metavar="REPORT",
                     help="check that the app works (used after building the app) and exit")
+    ap.add_argument("--check-due", action="store_true",
+                    help="show a notification if words are due, then exit (the daily reminder)")
     args, qt_args = ap.parse_known_args(argv)
 
     app = VocabApplication([sys.argv[0], *qt_args])
     configure(app)
     if args.self_test:
         return self_test(app, args.self_test, args.bhsa_db)
+    if args.check_due:
+        return reminder.run_check(args.user_db)
     try:
         store = Store(args.user_db, args.bhsa_db)
     except (FileNotFoundError, RuntimeError) as exc:
@@ -279,6 +289,7 @@ def main(argv=None) -> int:
         return 1
     window = MainWindow(store)
     window.show()
+    reminder.refresh(store)                   # the app may have moved since it was set up
     QThreadPool.globalInstance().start(_Prewarm(store))
     if args.deck_file and args.deck_file.lower().endswith(".vocabdeck"):
         app.open_deck_file(args.deck_file)
@@ -317,6 +328,10 @@ def self_test(app: QApplication, report: str, bhsa_db: str | None) -> int:
             assert window.study.item.key.lex_id == "grc:ὁ", window.study.item
             window.study.answer.setText("the")
             window.study._enter()
+            import xml.dom.minidom
+            assert reminder.due_words(store.con) >= 0
+            xml.dom.minidom.parseString(reminder.task_xml(reminder.check_command(), "08:00")
+                                        .split("\n", 1)[1])     # well-formed task XML
             assert "Correct" in window.study.feedback.text()
             lines.append("greek " + window.study.item.clause[0].form)
             window.show_stats()
