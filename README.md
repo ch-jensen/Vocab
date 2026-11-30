@@ -110,8 +110,9 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
   and its own charts. As in Anki, learned words are split into *young* and *mature* (an interval
   of 21 days or more), with retention for each.
 * **Daily reminder.** *File → Daily reminder…* shows a notification at a time you choose when
-  you have words to review, even when Vocab is closed. If the computer is off or asleep at that
-  time, the reminder comes when it wakes up. It is kept in Task Scheduler (Windows) or as a
+  you have words to review, even when Vocab is closed, and again every 3 hours (until 21:00)
+  while words are still waiting; once you have studied, the reminders stop. If the computer is
+  off or asleep at a check, the reminder comes when it wakes up. It is kept in Task Scheduler (Windows) or as a
   LaunchAgent (Mac) for your user only, and is removed when you turn it off (on Windows also when
   you uninstall Vocab).
 * **Personal scheduling.** At the bottom of the statistics page: after 400 reviews, FSRS can be fitted to your own answers, so intervals

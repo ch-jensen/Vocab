@@ -24,7 +24,10 @@ TASK_NAME = "Vocab review reminder"                       # Windows Task Schedul
 AGENT_LABEL = "io.github.ch-jensen.vocab.reminder"         # macOS LaunchAgent
 META_TIME = "reminder_time"                                # "HH:MM", or absent when off
 META_COMMAND = "reminder_command"                          # what was registered, to re-register
+META_REPEAT = "reminder_repeat"                            # "1": check again every few hours
 DEFAULT_TIME = "08:00"
+REPEAT_HOURS = 3                                           # checks again every 3 hours ...
+LAST_HOUR = 21                                             # ... the last one at 21:00 at the latest
 
 
 # --- counting -------------------------------------------------------------
@@ -83,21 +86,41 @@ def parse_time(text: str) -> tuple[int, int]:
     return hour, minute
 
 
-# --- Windows: Task Scheduler ----------------------------------------------
-def task_xml(command: list[str], at: str) -> str:
-    """A daily task for the current user. If the computer was off or asleep at the
-    time, it runs as soon as possible afterwards."""
+def check_times(at: str, repeat: bool = True) -> list[tuple[int, int]]:
+    """The day's checks: the chosen time and, with `repeat`, every REPEAT_HOURS after
+    it up to LAST_HOUR:00. A check with nothing due shows nothing, so the reminders
+    stop once the day's words are done."""
     hour, minute = parse_time(at)
+    times = [(hour, minute)]
+    while repeat:
+        hour += REPEAT_HOURS
+        if hour * 60 + minute > LAST_HOUR * 60:
+            break
+        times.append((hour, minute))
+    return times
+
+
+def describe(at: str, repeat: bool = True) -> str:
+    """'08:00, 11:00, 14:00, 17:00 and 20:00'."""
+    times = [f"{h:02d}:{m:02d}" for h, m in check_times(at, repeat)]
+    return times[0] if len(times) == 1 else ", ".join(times[:-1]) + " and " + times[-1]
+
+
+# --- Windows: Task Scheduler ----------------------------------------------
+def task_xml(command: list[str], at: str, repeat: bool = True) -> str:
+    """A daily task for the current user, with a trigger per check. If the computer
+    was off or asleep at a check, the task runs as soon as possible afterwards."""
     args = subprocess.list2cmdline(command[1:])
+    triggers = "".join(f"""
+    <CalendarTrigger>
+      <StartBoundary>2026-01-01T{h:02d}:{m:02d}:00</StartBoundary>
+      <Enabled>true</Enabled>
+      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
+    </CalendarTrigger>""" for h, m in check_times(at, repeat))
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Shows a notification when Vocab has words for you to review.</Description></RegistrationInfo>
-  <Triggers>
-    <CalendarTrigger>
-      <StartBoundary>2026-01-01T{hour:02d}:{minute:02d}:00</StartBoundary>
-      <Enabled>true</Enabled>
-      <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
-    </CalendarTrigger>
+  <Triggers>{triggers}
   </Triggers>
   <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
   <Settings>
@@ -121,10 +144,10 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, capture_output=True, text=True, creationflags=flags)
 
 
-def _install_windows(command: list[str], at: str) -> None:
+def _install_windows(command: list[str], at: str, repeat: bool) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "task.xml"
-        path.write_text(task_xml(command, at), encoding="utf-16")
+        path.write_text(task_xml(command, at, repeat), encoding="utf-16")
         r = _run(["schtasks", "/Create", "/TN", TASK_NAME, "/XML", str(path), "/F"])
     if r.returncode:
         raise OSError((r.stderr or r.stdout).strip() or "schtasks failed")
@@ -139,22 +162,22 @@ def agent_path() -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{AGENT_LABEL}.plist"
 
 
-def agent_plist(command: list[str], at: str) -> bytes:
-    """A LaunchAgent that runs at the time each day (launchd runs a missed time
+def agent_plist(command: list[str], at: str, repeat: bool = True) -> bytes:
+    """A LaunchAgent that runs at each check every day (launchd runs a missed check
     when the Mac wakes up)."""
-    hour, minute = parse_time(at)
+    times = [{"Hour": h, "Minute": m} for h, m in check_times(at, repeat)]
     return plistlib.dumps({"Label": AGENT_LABEL, "ProgramArguments": command,
-                           "StartCalendarInterval": {"Hour": hour, "Minute": minute},
+                           "StartCalendarInterval": times,
                            "WorkingDirectory": str(APP_ROOT),
                            "ProcessType": "Background"})
 
 
-def _install_mac(command: list[str], at: str) -> None:
+def _install_mac(command: list[str], at: str, repeat: bool) -> None:
     path = agent_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     domain = f"gui/{os.getuid()}"
     _run(["launchctl", "bootout", domain, str(path)])         # an older version, if any
-    path.write_bytes(agent_plist(command, at))
+    path.write_bytes(agent_plist(command, at, repeat))
     r = _run(["launchctl", "bootstrap", domain, str(path)])
     if r.returncode:
         raise OSError((r.stderr or r.stdout).strip() or "launchctl failed")
@@ -177,17 +200,24 @@ def current(store: Store) -> str | None:
     return store.get_meta(META_TIME) or None
 
 
-def enable(store: Store, at: str) -> None:
-    """Remind every day at `at` ("HH:MM"). Raises OSError if the system refuses."""
+def repeats(store: Store) -> bool:
+    """Whether the reminder checks again every REPEAT_HOURS (the default)."""
+    return store.get_meta(META_REPEAT, "1") == "1"
+
+
+def enable(store: Store, at: str, repeat: bool = True) -> None:
+    """Remind every day at `at` ("HH:MM") and, with `repeat`, every REPEAT_HOURS
+    after it while words are waiting. Raises OSError if the system refuses."""
     parse_time(at)
     command = check_command(store.user_db)
     if sys.platform == "win32":
-        _install_windows(command, at)
+        _install_windows(command, at, repeat)
     elif sys.platform == "darwin":
-        _install_mac(command, at)
+        _install_mac(command, at, repeat)
     else:
         raise OSError("Reminders are only available on Windows and macOS.")
     store.set_meta(META_TIME, at)
+    store.set_meta(META_REPEAT, "1" if repeat else "0")
     store.set_meta(META_COMMAND, subprocess.list2cmdline(command))
 
 
@@ -196,7 +226,8 @@ def disable(store: Store) -> None:
         _remove_windows()
     elif sys.platform == "darwin":
         _remove_mac()
-    store.con.execute("DELETE FROM meta WHERE key IN (?, ?)", (META_TIME, META_COMMAND))
+    store.con.execute("DELETE FROM meta WHERE key IN (?, ?, ?)",
+                      (META_TIME, META_COMMAND, META_REPEAT))
     store.con.commit()
 
 
@@ -208,7 +239,7 @@ def refresh(store: Store) -> None:
         return
     if store.get_meta(META_COMMAND) != subprocess.list2cmdline(check_command(store.user_db)):
         try:
-            enable(store, at)
+            enable(store, at, repeats(store))
         except OSError:
             pass
 

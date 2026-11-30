@@ -234,17 +234,20 @@ To rebuild, Text-Fabric needs N1904 once: `from tf.app import use; use('CenterBL
 # Daily reminder (`reminder.py`, `gui/reminder_dialog.py`)
 
 *File → Daily reminder…* registers a daily check with the operating system, for the current user
-and without administrator rights. At the chosen time the system starts `Vocab --check-due`, which
+and without administrator rights. At the chosen time, and by default every 3 hours after it up to
+21:00 (`check_times`: 08:00 gives 08:00, 11:00, 14:00, 17:00 and 20:00), the system starts
+`Vocab --check-due`, which
 opens the user database read-only, counts the words due (learned words due today and learning
 words due now, across all decks), shows a notification if there are any, and quits.
 
 | | Windows | macOS |
 |---|---|---|
-| Registration | Task Scheduler task *Vocab review reminder* (`schtasks /XML`), with *run as soon as possible after a missed start* | LaunchAgent `~/Library/LaunchAgents/io.github.ch-jensen.vocab.reminder.plist` (`launchctl bootstrap`); launchd runs a missed time on wake |
+| Registration | Task Scheduler task *Vocab review reminder* (`schtasks /XML`), a daily trigger per check, with *run as soon as possible after a missed start* | LaunchAgent `~/Library/LaunchAgents/io.github.ch-jensen.vocab.reminder.plist` (`launchctl bootstrap`), a `StartCalendarInterval` entry per check; launchd runs a missed check on wake |
 | Notification | a tray icon's message (a toast on Windows 10/11); clicking it opens Vocab | `osascript … display notification` (macOS shows it as from Script Editor) |
 | Removal | turning it off, and the uninstaller (`[UninstallRun]` in `vocab.iss`) | turning it off; dragging the app to the Bin leaves the agent, which then fails silently |
 
-The setting is the meta key `reminder_time` (`HH:MM`). The registered command is kept in
+A check with nothing due shows nothing, so the repeated reminders stop once the day's words are
+done. The setting is the meta keys `reminder_time` (`HH:MM`) and `reminder_repeat` (`1`/`0`). The registered command is kept in
 `reminder_command`, and at start-up the app registers again if it has moved (e.g. a new install
 folder). From source, the task runs `pythonw -m vocab.gui --check-due` in the `desktop` folder.
 
