@@ -611,4 +611,7 @@ def test_interval_text_in_study_days():
     assert interval_text(datetime(2026, 12, 4, 4, 0, tzinfo=utc), now, utc) == "4 days"
     late = datetime(2026, 11, 30, 23, 30, tzinfo=utc)
     assert interval_text(tomorrow, late, utc) == "1 day"         # also late in the evening
-    assert interval_text(datetime(2027, 3, 1, 4, 0, tzinfo=utc), now, utc) == "3.0 mo"
+    assert interval_text(datetime(2027, 3, 1, 4, 0, tzinfo=utc), now, utc) == "3 months"
+    assert interval_text(datetime(2027, 1, 15, 4, 0, tzinfo=utc), now, utc) == "1.5 months"
+    assert interval_text(datetime(2027, 12, 1, 4, 0, tzinfo=utc), now, utc) == "1 year"
+    assert interval_text(datetime(2028, 6, 1, 4, 0, tzinfo=utc), now, utc) == "1.5 years"

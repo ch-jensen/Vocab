@@ -79,8 +79,14 @@ def interval_text(due: datetime, now: datetime | None = None, tz=None) -> str:
     if days < 31:
         return "1 day" if days == 1 else f"{days} days"
     if days < 365:
-        return f"{days / 30.4:.1f} mo"
-    return f"{days / 365:.1f} y"
+        return _amount(days / 30.4, "month")
+    return _amount(days / 365, "year")
+
+
+def _amount(value: float, unit: str) -> str:
+    """'1 month', '1.5 months', '3 months' (one decimal, none when it is .0)."""
+    text = f"{value:.1f}".removesuffix(".0")
+    return f"{text} {unit}" if text == "1" else f"{text} {unit}s"
 
 
 def stem_label(stem: str) -> str:
