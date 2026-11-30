@@ -20,37 +20,61 @@ def store(tmp_path):
         yield s
 
 
-def add_card(store, lex_id, state, due):
+def add_card(store, key, state, due):
+    lex_id, stem = key
     store.con.execute("INSERT INTO cards (lex_id, stem, state, due, created_at) "
-                      "VALUES (?, '*', ?, ?, ?)", (lex_id, state, ts(due), ts(NOW)))
+                      "VALUES (?, ?, ?, ?, ?)", (lex_id, stem, state, ts(due), ts(NOW)))
     store.con.commit()
 
 
-def test_due_words_counts_due_and_learning(store):
-    tz = timezone.utc                                   # the day starts at 04:00 UTC here
-    add_card(store, "hbo:A", 2, NOW - timedelta(days=2))         # overdue review
-    add_card(store, "hbo:B", 2, NOW + timedelta(hours=10))       # due later today (before 04:00)
-    add_card(store, "hbo:C", 2, NOW + timedelta(days=3))         # not yet
-    add_card(store, "hbo:D", 1, NOW - timedelta(minutes=5))      # learning, due
-    add_card(store, "hbo:E", 1, NOW + timedelta(minutes=10))     # learning, later
-    add_card(store, "hbo:F", 3, NOW - timedelta(days=1))         # relearning, left from yesterday
-    assert reminder.due_words(store.con, NOW, tz) == 4
-    assert reminder.message(4) == "4 words to review today."
-    assert reminder.message(1) == "1 word to review today."
+def hebrew_keys(store, n):
+    from vocab import decks
+    from vocab.decks import DeckConfig
+    return [tuple(k) for k in decks.deck_cards(store.con, DeckConfig(plan_id="hebrew-frequency"))[:n]]
+
+
+def test_due_words_counts_cards_due_now_in_decks(store):
+    from vocab import decks
+    from vocab.decks import DeckConfig
+    a, b, c, d, e, f = hebrew_keys(store, 6)
+    decks.create_deck(store, "Frequency", DeckConfig(plan_id="hebrew-frequency"))
+    decks.create_deck(store, "Also", DeckConfig(plan_id="hebrew-frequency"))   # same cards
+    add_card(store, a, 2, NOW - timedelta(days=2))          # learned, overdue
+    add_card(store, b, 2, NOW + timedelta(hours=3))         # learned, due later today: not now
+    add_card(store, c, 2, NOW + timedelta(days=3))          # not yet
+    add_card(store, d, 1, NOW - timedelta(minutes=5))       # learning, due
+    add_card(store, e, 1, NOW + timedelta(minutes=10))      # learning, in 10 minutes
+    add_card(store, f, 3, NOW - timedelta(days=1))          # relearning, left from yesterday
+    add_card(store, (a[0], "qal"), 1, NOW - timedelta(hours=1))   # a stem card no deck has
+    assert reminder.due_words(store, NOW) == 3                     # a, d, f: once each
+    assert reminder.message(3) == "3 words to review now."
+    assert reminder.message(1) == "1 word to review now."
+
+
+def test_no_decks_nothing_due(store):
+    (a,) = hebrew_keys(store, 1)
+    add_card(store, a, 2, NOW - timedelta(days=2))           # a card, but no deck shows it
+    assert reminder.due_words(store, NOW) == 0
 
 
 def test_count_in_file(store, tmp_path):
+    from vocab import decks
+    from vocab.decks import DeckConfig
     assert reminder.count_in_file(tmp_path / "missing.sqlite") == 0
-    add_card(store, "hbo:A", 2, NOW - timedelta(days=400))
+    decks.create_deck(store, "Frequency", DeckConfig(plan_id="hebrew-frequency"))
+    add_card(store, hebrew_keys(store, 1)[0], 2, NOW - timedelta(days=400))
     assert reminder.count_in_file(store.user_db) == 1
 
 
 def test_run_check_notifies_only_when_due(store, monkeypatch):
+    from vocab import decks
+    from vocab.decks import DeckConfig
     shown = []
     monkeypatch.setattr(reminder, "notify", lambda n, open_app: shown.append(n))
+    decks.create_deck(store, "Frequency", DeckConfig(plan_id="hebrew-frequency"))
     assert reminder.run_check(store.user_db) == 0
     assert shown == []                                   # nothing due: silent
-    add_card(store, "hbo:A", 2, NOW - timedelta(days=400))
+    add_card(store, hebrew_keys(store, 1)[0], 2, NOW - timedelta(days=400))
     reminder.run_check(store.user_db)
     assert shown == [1]
 

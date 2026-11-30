@@ -14,11 +14,12 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timedelta, timezone, tzinfo
+from datetime import datetime, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from .store import APP_ROOT, Store, day_start, default_user_db, ts
+from . import decks
+from .store import APP_ROOT, Store, default_user_db, ts
 
 TASK_NAME = "Vocab review reminder"                       # Windows Task Scheduler
 AGENT_LABEL = "io.github.ch-jensen.vocab.reminder"         # macOS LaunchAgent
@@ -31,34 +32,39 @@ LAST_HOUR = 21                                             # ... the last one at
 
 
 # --- counting -------------------------------------------------------------
-def due_words(con: sqlite3.Connection, now: datetime | None = None,
-              tz: tzinfo | None = None) -> int:
-    """Words to review now, across all decks: learned words due today and words in
-    learning that are due (the Due and Learning groups of the study screen)."""
+def deck_keys(store: Store) -> set[tuple[str, str]]:
+    """The cards of all decks. Cards in no deck (e.g. from a deleted deck, or stems
+    from a deck that no longer learns stems separately) are never shown, so they
+    don't count."""
+    keys: set[tuple[str, str]] = set()
+    for deck in decks.list_decks(store):
+        keys.update((k.lex_id, k.stem) for k in decks.deck_cards(store.con, deck.config))
+    return keys
+
+
+def due_words(store: Store, now: datetime | None = None) -> int:
+    """Cards to review now: cards in a deck, learned or in learning, whose time has
+    come. A card in several decks counts once."""
     now = now or datetime.now(timezone.utc)
-    today = day_start(now, tz)
-    row = con.execute("""
-        SELECT COALESCE(SUM(state = 2 AND due < :eod), 0)
-             + COALESCE(SUM(state IN (1, 3) AND due <= :now), 0)
-        FROM cards""", {"now": ts(now), "eod": ts(today + timedelta(days=1))}).fetchone()
-    return row[0]
+    keys = deck_keys(store)
+    rows = store.con.execute("SELECT lex_id, stem FROM cards "
+                             "WHERE state IN (1, 2, 3) AND due <= ?", (ts(now),))
+    return sum((lex_id, stem) in keys for lex_id, stem in rows)
 
 
 def message(n: int) -> str:
-    return f"{n} {'word' if n == 1 else 'words'} to review today."
+    return f"{n} {'word' if n == 1 else 'words'} to review now."
 
 
-def count_in_file(user_db: Path) -> int:
-    """Due words in a user database, opened read-only; 0 if there is none yet."""
+def count_in_file(user_db: Path, bhsa_db: Path | None = None) -> int:
+    """Cards to review now in a user database; 0 if there is none yet."""
     if not user_db.exists():
         return 0
-    con = sqlite3.connect(user_db.resolve().as_uri() + "?mode=ro", uri=True)
     try:
-        return due_words(con)
-    except sqlite3.Error:
+        with Store(user_db, bhsa_db) as store:
+            return due_words(store)
+    except (sqlite3.Error, OSError, RuntimeError):
         return 0
-    finally:
-        con.close()
 
 
 # --- the command the system runs -------------------------------------------
@@ -276,10 +282,10 @@ def notify(n: int, open_app) -> None:
     tray.hide()
 
 
-def run_check(user_db: Path | None = None) -> int:
+def run_check(user_db: Path | None = None, bhsa_db: Path | None = None) -> int:
     """``--check-due``: notify if words are due; exit quietly otherwise."""
     user_db = Path(user_db) if user_db else default_user_db()
-    n = count_in_file(user_db)
+    n = count_in_file(user_db, Path(bhsa_db) if bhsa_db else None)
     if n:
         extra = ["--user-db", str(user_db)] if user_db != default_user_db() else []
         notify(n, lambda: subprocess.Popen([*app_command(), *extra]))

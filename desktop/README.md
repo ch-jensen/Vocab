@@ -236,9 +236,10 @@ To rebuild, Text-Fabric needs N1904 once: `from tf.app import use; use('CenterBL
 *File → Daily reminder…* registers a daily check with the operating system, for the current user
 and without administrator rights. At the chosen time, and by default every 3 hours after it up to
 21:00 (`check_times`: 08:00 gives 08:00, 11:00, 14:00, 17:00 and 20:00), the system starts
-`Vocab --check-due`, which
-opens the user database read-only, counts the words due (learned words due today and learning
-words due now, across all decks), shows a notification if there are any, and quits.
+`Vocab --check-due`, which counts the cards to review now (`reminder.due_words`: learned or
+learning cards whose due time has passed, in at least one deck, each card once), shows a
+notification if there are any, and quits. Cards in no deck, e.g. from a deleted deck or stems
+from a deck that no longer splits stems, are never shown, so they are not counted.
 
 | | Windows | macOS |
 |---|---|---|
