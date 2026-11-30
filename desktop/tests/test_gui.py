@@ -583,3 +583,15 @@ def test_deck_card_menu(app, store, tmp_path, monkeypatch):
     assert path.exists()
     second.actions_["delete"].trigger()
     assert [c.deck.name for c in home.cards] == ["First"]
+
+
+def test_deck_editor_can_be_made_small(app, store):
+    """The tabs scroll, so the editor fits small screens and can be resized freely."""
+    from vocab.gui.deck_editor import DeckEditor
+    for cfg in (DeckConfig(plan_id="hebrew-frequency"),
+                DeckConfig(corpus="n1904", plan_id="greek-frequency", languages=["Greek"])):
+        dlg = DeckEditor(store, decks.create_deck(store, cfg.corpus, cfg))
+        hint = dlg.minimumSizeHint()
+        assert hint.width() <= 600 and hint.height() <= 400, hint
+        screen = dlg.screen().availableGeometry()
+        assert dlg.height() <= screen.height() and dlg.width() <= screen.width()

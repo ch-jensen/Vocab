@@ -60,3 +60,7 @@ Root: HKA; Subkey: "Software\Classes\Vocab.Deck\shell\open\command"; ValueType: 
 
 [Run]
 Filename: "{app}\Vocab.exe"; Description: "{cm:LaunchProgram,Vocab}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; Remove the daily review reminder, if the user turned it on (File → Daily reminder…).
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""Vocab review reminder"" /F"; Flags: runhidden; RunOnceId: "RemoveReminder"

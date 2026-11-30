@@ -1,0 +1,151 @@
+"""The daily review reminder: counting due words, the system registration, the dialog."""
+
+import os
+import plistlib
+import sys
+import xml.dom.minidom
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from vocab import reminder
+from vocab.store import Store, ts
+
+NOW = datetime(2026, 11, 30, 9, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def store(tmp_path):
+    with Store(tmp_path / "user.sqlite") as s:
+        yield s
+
+
+def add_card(store, lex_id, state, due):
+    store.con.execute("INSERT INTO cards (lex_id, stem, state, due, created_at) "
+                      "VALUES (?, '*', ?, ?, ?)", (lex_id, state, ts(due), ts(NOW)))
+    store.con.commit()
+
+
+def test_due_words_counts_due_and_learning(store):
+    tz = timezone.utc                                   # the day starts at 04:00 UTC here
+    add_card(store, "hbo:A", 2, NOW - timedelta(days=2))         # overdue review
+    add_card(store, "hbo:B", 2, NOW + timedelta(hours=10))       # due later today (before 04:00)
+    add_card(store, "hbo:C", 2, NOW + timedelta(days=3))         # not yet
+    add_card(store, "hbo:D", 1, NOW - timedelta(minutes=5))      # learning, due
+    add_card(store, "hbo:E", 1, NOW + timedelta(minutes=10))     # learning, later
+    add_card(store, "hbo:F", 3, NOW - timedelta(days=1))         # relearning, left from yesterday
+    assert reminder.due_words(store.con, NOW, tz) == 4
+    assert reminder.message(4) == "4 words to review today."
+    assert reminder.message(1) == "1 word to review today."
+
+
+def test_count_in_file(store, tmp_path):
+    assert reminder.count_in_file(tmp_path / "missing.sqlite") == 0
+    add_card(store, "hbo:A", 2, NOW - timedelta(days=400))
+    assert reminder.count_in_file(store.user_db) == 1
+
+
+def test_run_check_notifies_only_when_due(store, monkeypatch):
+    shown = []
+    monkeypatch.setattr(reminder, "notify", lambda n, open_app: shown.append(n))
+    assert reminder.run_check(store.user_db) == 0
+    assert shown == []                                   # nothing due: silent
+    add_card(store, "hbo:A", 2, NOW - timedelta(days=400))
+    reminder.run_check(store.user_db)
+    assert shown == [1]
+
+
+def test_check_command(tmp_path):
+    cmd = reminder.check_command(tmp_path / "user.sqlite")
+    assert cmd[-3:] == ["--check-due", "--user-db", str((tmp_path / "user.sqlite").resolve())]
+    assert "-m" in cmd and "vocab.gui" in cmd           # not packaged: Python with the module
+
+
+def test_check_times():
+    assert reminder.check_times("08:00") == [(8, 0), (11, 0), (14, 0), (17, 0), (20, 0)]
+    assert reminder.check_times("09:30") == [(9, 30), (12, 30), (15, 30), (18, 30)]
+    assert reminder.check_times("18:00") == [(18, 0), (21, 0)]          # 21:00 is the last
+    assert reminder.check_times("22:15") == [(22, 15)]
+    assert reminder.check_times("08:00", repeat=False) == [(8, 0)]
+    assert reminder.describe("15:00") == "15:00, 18:00 and 21:00"
+    assert reminder.describe("15:00", repeat=False) == "15:00"
+
+
+def test_task_xml():
+    xml_text = reminder.task_xml([r"C:\Program Files\Vocab\Vocab.exe", "--check-due"], "07:05",
+                                 repeat=False)
+    doc = xml.dom.minidom.parseString(xml_text.split("\n", 1)[1])
+    text = lambda tag: doc.getElementsByTagName(tag)[0].firstChild.data
+    assert text("StartBoundary").endswith("T07:05:00")
+    assert text("Command") == r"C:\Program Files\Vocab\Vocab.exe"
+    assert text("Arguments") == "--check-due"
+    assert text("StartWhenAvailable") == "true"
+    assert text("WorkingDirectory") == str(reminder.APP_ROOT)      # -m vocab.gui from source
+    repeated = xml.dom.minidom.parseString(
+        reminder.task_xml(["x"], "08:00").split("\n", 1)[1])
+    starts = [n.firstChild.data[-8:] for n in repeated.getElementsByTagName("StartBoundary")]
+    assert starts == ["08:00:00", "11:00:00", "14:00:00", "17:00:00", "20:00:00"]
+    with pytest.raises(ValueError):
+        reminder.task_xml(["x"], "25:00")
+
+
+def test_agent_plist():
+    data = plistlib.loads(reminder.agent_plist(["/Applications/Vocab.app/Contents/MacOS/Vocab",
+                                                "--check-due"], "18:30"))
+    assert data["Label"] == reminder.AGENT_LABEL
+    assert data["StartCalendarInterval"] == [{"Hour": 18, "Minute": 30}]   # 21:30 is too late
+    data = plistlib.loads(reminder.agent_plist(["/x", "--check-due"], "14:00"))
+    assert data["StartCalendarInterval"] == [{"Hour": h, "Minute": 0} for h in (14, 17, 20)]
+    assert data["ProgramArguments"][-1] == "--check-due"
+
+
+def test_enable_disable_refresh(store, monkeypatch):
+    calls = []
+    monkeypatch.setattr(reminder.sys, "platform", "win32")
+    monkeypatch.setattr(reminder, "_install_windows",
+                        lambda cmd, at, repeat: calls.append(("on", at, repeat)))
+    monkeypatch.setattr(reminder, "_remove_windows", lambda: calls.append(("off",)))
+    assert reminder.current(store) is None
+    assert reminder.repeats(store)                       # on by default
+    reminder.enable(store, "08:15", repeat=False)
+    assert reminder.current(store) == "08:15" and calls == [("on", "08:15", False)]
+    assert not reminder.repeats(store)
+    reminder.refresh(store)                              # same app: nothing to do
+    assert len(calls) == 1
+    store.set_meta(reminder.META_COMMAND, "old path")    # the app has moved
+    reminder.refresh(store)
+    assert calls[-1] == ("on", "08:15", False)             # keeps the repeat setting
+    reminder.disable(store)
+    assert reminder.current(store) is None and calls[-1] == ("off",)
+
+
+def test_reminder_dialog(store, monkeypatch):
+    pytest.importorskip("PySide6.QtWidgets")
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtCore import QTime
+    from PySide6.QtWidgets import QApplication
+    from vocab.gui.app import VocabApplication
+    from vocab.gui.reminder_dialog import ReminderDialog
+    QApplication.instance() or VocabApplication([])
+    seen = []
+    monkeypatch.setattr(reminder, "supported", lambda: True)
+    monkeypatch.setattr(reminder, "enable",
+                        lambda s, at, repeat: (seen.append((at, repeat)),
+                                               s.set_meta(reminder.META_TIME, at)))
+    monkeypatch.setattr(reminder, "disable", lambda s: seen.append("off"))
+    dialog = ReminderDialog(store)
+    assert not dialog.enabled.isChecked() and not dialog.time.isEnabled()
+    dialog.enabled.setChecked(True)
+    dialog.time.setTime(QTime(7, 30))
+    assert dialog.repeat.isChecked() and dialog.repeat.isEnabled()
+    assert dialog.schedule.text() == "Checks at 07:30, 10:30, 13:30, 16:30 and 19:30."
+    dialog.repeat.setChecked(False)
+    assert dialog.schedule.text() == "Checks at 07:30."
+    dialog.repeat.setChecked(True)
+    dialog.accept()
+    assert seen == [("07:30", True)]
+    dialog = ReminderDialog(store)                       # opens with the saved time
+    assert dialog.enabled.isChecked() and dialog.time.time() == QTime(7, 30)
+    dialog.enabled.setChecked(False)
+    dialog.accept()
+    assert seen[-1] == "off"
