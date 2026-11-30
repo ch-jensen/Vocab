@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QRadioButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
-                               QVBoxLayout, QWidget)
+                               QVBoxLayout, QWidget, QFrame, QScrollArea)
 
 from .. import decks
 from ..decks import (CORPORA, CORPUS_LANGUAGES, Deck, DeckConfig, Passage, format_chapters,
@@ -56,6 +56,17 @@ def with_buttons(lw: QListWidget) -> QWidget:
     row.addStretch()
     v.addLayout(row)
     return w
+
+
+def scrolled(page: QWidget) -> QScrollArea:
+    """A tab page that scrolls when the window is smaller than the page, so the
+    editor can be made as small as the user likes (and fits small screens)."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+    area.setWidget(page)
+    return area
 
 
 class BookChapters(QWidget):
@@ -196,7 +207,10 @@ class DeckEditor(QDialog):
         self.deck = deck
         cfg = deck.config if deck else DeckConfig(plan_id="hebrew-frequency")
         self.setWindowTitle("Edit deck" if deck else "New deck")
-        self.resize(640, 680)
+        # A comfortable size, but never larger than the screen (the tabs scroll).
+        screen = (parent.screen() if parent else self.screen()).availableGeometry()
+        self.resize(min(680, screen.width() - 40), min(760, screen.height() - 80))
+        self.setSizeGripEnabled(True)
 
         self.name = QLineEdit(deck.name if deck else "")
         self.name.setPlaceholderText("e.g. Hebrew by frequency")
@@ -397,9 +411,9 @@ class DeckEditor(QDialog):
         sf.addRow("", ret_note)
 
         tabs = QTabWidget()
-        tabs.addTab(words, "Words")
-        tabs.addTab(forms, "Forms")
-        tabs.addTab(study, "Study")
+        tabs.addTab(scrolled(words), "Words")
+        tabs.addTab(scrolled(forms), "Forms")
+        tabs.addTab(scrolled(study), "Study")
         self.layout_.replaceWidget(self.tabs, tabs)
         self.tabs.setParent(None)
         self.tabs.deleteLater()
