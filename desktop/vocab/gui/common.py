@@ -6,6 +6,8 @@ from datetime import datetime, timezone
 
 from PySide6.QtGui import QFont
 
+from ..store import day_start
+
 # Fonts with full support for Hebrew vowels and cantillation, best first.
 # A font is only used if it is installed; Times New Roman is the last resort.
 HEBREW_FONTS = ["SBL Hebrew", "Ezra SIL", "Taamey Frank CLM", "Noto Serif Hebrew",
@@ -63,19 +65,28 @@ def hebrew_font(point_size: int) -> QFont:
     return font
 
 
-def interval_text(due: datetime, now: datetime | None = None) -> str:
+def interval_text(due: datetime, now: datetime | None = None, tz=None) -> str:
+    """How long until `due`: minutes or hours within today's study day, otherwise
+    study days. A learned word is due from 04:00 on its day, so tomorrow is "1 day",
+    not the hours until 04:00."""
     now = now or datetime.now(timezone.utc)
-    seconds = max((due - now).total_seconds(), 0)
-    if seconds < 3600:
-        return f"{max(round(seconds / 60), 1)} min"
-    if seconds < 86400:
+    days = (day_start(due, tz) - day_start(now, tz)).days
+    if days < 1:
+        seconds = max((due - now).total_seconds(), 0)
+        if seconds < 3600:
+            return f"{max(round(seconds / 60), 1)} min"
         return f"{round(seconds / 3600)} h"
-    days = seconds / 86400
     if days < 31:
-        return f"{round(days)} d"
+        return "1 day" if days == 1 else f"{days} days"
     if days < 365:
-        return f"{days / 30.4:.1f} mo"
-    return f"{days / 365:.1f} y"
+        return _amount(days / 30.4, "month")
+    return _amount(days / 365, "year")
+
+
+def _amount(value: float, unit: str) -> str:
+    """'1 month', '1.5 months', '3 months' (one decimal, none when it is .0)."""
+    text = f"{value:.1f}".removesuffix(".0")
+    return f"{text} {unit}" if text == "1" else f"{text} {unit}s"
 
 
 def stem_label(stem: str) -> str:

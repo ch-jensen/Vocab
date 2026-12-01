@@ -281,7 +281,7 @@ def main(argv=None) -> int:
     if args.self_test:
         return self_test(app, args.self_test, args.bhsa_db)
     if args.check_due:
-        return reminder.run_check(args.user_db)
+        return reminder.run_check(args.user_db, args.bhsa_db)
     try:
         store = Store(args.user_db, args.bhsa_db)
     except (FileNotFoundError, RuntimeError) as exc:
@@ -329,7 +329,7 @@ def self_test(app: QApplication, report: str, bhsa_db: str | None) -> int:
             window.study.answer.setText("the")
             window.study._enter()
             import xml.dom.minidom
-            assert reminder.due_words(store.con) >= 0
+            assert reminder.due_words(store) >= 0
             xml.dom.minidom.parseString(reminder.task_xml(reminder.check_command(), "08:00")
                                         .split("\n", 1)[1])     # well-formed task XML
             assert "Correct" in window.study.feedback.text()

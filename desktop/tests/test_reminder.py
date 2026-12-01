@@ -20,39 +20,92 @@ def store(tmp_path):
         yield s
 
 
-def add_card(store, lex_id, state, due):
+def add_card(store, key, state, due):
+    lex_id, stem = key
     store.con.execute("INSERT INTO cards (lex_id, stem, state, due, created_at) "
-                      "VALUES (?, '*', ?, ?, ?)", (lex_id, state, ts(due), ts(NOW)))
+                      "VALUES (?, ?, ?, ?, ?)", (lex_id, stem, state, ts(due), ts(NOW)))
     store.con.commit()
 
 
-def test_due_words_counts_due_and_learning(store):
-    tz = timezone.utc                                   # the day starts at 04:00 UTC here
-    add_card(store, "hbo:A", 2, NOW - timedelta(days=2))         # overdue review
-    add_card(store, "hbo:B", 2, NOW + timedelta(hours=10))       # due later today (before 04:00)
-    add_card(store, "hbo:C", 2, NOW + timedelta(days=3))         # not yet
-    add_card(store, "hbo:D", 1, NOW - timedelta(minutes=5))      # learning, due
-    add_card(store, "hbo:E", 1, NOW + timedelta(minutes=10))     # learning, later
-    add_card(store, "hbo:F", 3, NOW - timedelta(days=1))         # relearning, left from yesterday
-    assert reminder.due_words(store.con, NOW, tz) == 4
-    assert reminder.message(4) == "4 words to review today."
-    assert reminder.message(1) == "1 word to review today."
+def hebrew_keys(store, n):
+    from vocab import decks
+    from vocab.decks import DeckConfig
+    return [tuple(k) for k in decks.deck_cards(store.con, DeckConfig(plan_id="hebrew-frequency"))[:n]]
+
+
+def test_due_words_counts_cards_due_now_in_decks(store):
+    from vocab import decks
+    from vocab.decks import DeckConfig
+    a, b, c, d, e, f = hebrew_keys(store, 6)
+    decks.create_deck(store, "Frequency", DeckConfig(plan_id="hebrew-frequency"))
+    decks.create_deck(store, "Also", DeckConfig(plan_id="hebrew-frequency"))   # same cards
+    add_card(store, a, 2, NOW - timedelta(days=2))          # learned, overdue
+    add_card(store, b, 2, NOW + timedelta(hours=3))         # learned, due later today: not now
+    add_card(store, c, 2, NOW + timedelta(days=3))          # not yet
+    add_card(store, d, 1, NOW - timedelta(minutes=5))       # learning, due
+    add_card(store, e, 1, NOW + timedelta(minutes=10))      # learning, in 10 minutes
+    add_card(store, f, 3, NOW - timedelta(days=1))          # relearning, left from yesterday
+    add_card(store, (a[0], "qal"), 1, NOW - timedelta(hours=1))   # a stem card no deck has
+    assert reminder.due_words(store, NOW) == 3                     # a, d, f: once each
+    assert reminder.message(3) == "3 words to review now."
+    assert reminder.message(1) == "1 word to review now."
+
+
+def test_no_decks_nothing_due(store):
+    (a,) = hebrew_keys(store, 1)
+    add_card(store, a, 2, NOW - timedelta(days=2))           # a card, but no deck shows it
+    assert reminder.due_words(store, NOW) == 0
 
 
 def test_count_in_file(store, tmp_path):
+    from vocab import decks
+    from vocab.decks import DeckConfig
     assert reminder.count_in_file(tmp_path / "missing.sqlite") == 0
-    add_card(store, "hbo:A", 2, NOW - timedelta(days=400))
+    decks.create_deck(store, "Frequency", DeckConfig(plan_id="hebrew-frequency"))
+    add_card(store, hebrew_keys(store, 1)[0], 2, NOW - timedelta(days=400))
     assert reminder.count_in_file(store.user_db) == 1
 
 
 def test_run_check_notifies_only_when_due(store, monkeypatch):
+    from vocab import decks
+    from vocab.decks import DeckConfig
     shown = []
     monkeypatch.setattr(reminder, "notify", lambda n, open_app: shown.append(n))
-    assert reminder.run_check(store.user_db) == 0
+    decks.create_deck(store, "Frequency", DeckConfig(plan_id="hebrew-frequency"))
+    store.set_meta(reminder.META_TIME, "08:00")          # the reminder is on
+    nine = local(9, 0)
+    assert reminder.run_check(store.user_db, now=nine) == 0
     assert shown == []                                   # nothing due: silent
-    add_card(store, "hbo:A", 2, NOW - timedelta(days=400))
-    reminder.run_check(store.user_db)
+    add_card(store, hebrew_keys(store, 1)[0], 2, NOW - timedelta(days=400))
+    reminder.run_check(store.user_db, now=nine)
     assert shown == [1]
+    reminder.run_check(store.user_db, now=nine + timedelta(minutes=20))   # unlocked again
+    assert shown == [1]                                  # at most once an hour
+    reminder.run_check(store.user_db, now=local(11, 0))  # the next scheduled check
+    assert shown == [1, 1]
+
+
+def local(hour, minute):
+    """Today at hour:minute local time (the reminder hours are local)."""
+    return datetime(2026, 12, 1, hour, minute).astimezone()
+
+
+def test_should_notify_only_within_reminder_hours(store):
+    assert not reminder.should_notify(store, local(9, 0))          # reminder off
+    store.set_meta(reminder.META_TIME, "08:00")                    # 08:00 ... 20:00
+    assert not reminder.should_notify(store, local(6, 30))         # woke up early: quiet
+    assert reminder.should_notify(store, local(8, 0))
+    assert reminder.should_notify(store, local(20, 59))            # an hour after the last check
+    assert not reminder.should_notify(store, local(21, 0))
+    assert not reminder.should_notify(store, local(23, 30))        # unlocked at night: quiet
+    store.set_meta(reminder.META_REPEAT, "0")                      # 08:00 only
+    assert reminder.should_notify(store, local(8, 45))
+    assert not reminder.should_notify(store, local(9, 30))
+    store.set_meta(reminder.META_REPEAT, "1")
+    store.set_meta(reminder.META_LAST_SHOWN,
+                   local(10, 0).astimezone(timezone.utc).isoformat())
+    assert not reminder.should_notify(store, local(10, 30))        # shown half an hour ago
+    assert reminder.should_notify(store, local(11, 0))
 
 
 def test_check_command(tmp_path):
@@ -89,6 +142,23 @@ def test_task_xml():
         reminder.task_xml(["x"], "25:00")
 
 
+def test_task_xml_wake_logon_unlock():
+    doc = xml.dom.minidom.parseString(
+        reminder.task_xml(["x"], "08:00", user="PC\\Ann").split("\n", 1)[1])
+    tags = lambda tag: doc.getElementsByTagName(tag)
+    assert len(tags("CalendarTrigger")) == 5
+    wake = tags("EventTrigger")[0]
+    query = wake.getElementsByTagName("Subscription")[0].firstChild.data
+    assert "Power-Troubleshooter" in query and "EventID=1" in query
+    assert tags("LogonTrigger")[0].getElementsByTagName("UserId")[0].firstChild.data == "PC\\Ann"
+    unlock = tags("SessionStateChangeTrigger")[0]
+    assert unlock.getElementsByTagName("StateChange")[0].firstChild.data == "SessionUnlock"
+    assert all(t.getElementsByTagName("Delay")[0].firstChild.data == "PT1M"
+               for t in (wake, tags("LogonTrigger")[0], unlock))
+    no_user = reminder.task_xml(["x"], "08:00")                  # no user known: wake only
+    assert "<EventTrigger>" in no_user and "LogonTrigger" not in no_user
+
+
 def test_agent_plist():
     data = plistlib.loads(reminder.agent_plist(["/Applications/Vocab.app/Contents/MacOS/Vocab",
                                                 "--check-due"], "18:30"))
@@ -115,6 +185,12 @@ def test_enable_disable_refresh(store, monkeypatch):
     store.set_meta(reminder.META_COMMAND, "old path")    # the app has moved
     reminder.refresh(store)
     assert calls[-1] == ("on", "08:15", False)             # keeps the repeat setting
+    registered = store.get_meta(reminder.META_COMMAND)
+    store.set_meta(reminder.META_COMMAND, registered.replace(f"#layout {reminder.LAYOUT}",
+                                                             "#layout 1"))
+    n = len(calls)
+    reminder.refresh(store)                              # registered by an older version
+    assert len(calls) == n + 1
     reminder.disable(store)
     assert reminder.current(store) is None and calls[-1] == ("off",)
 

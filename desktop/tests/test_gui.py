@@ -595,3 +595,23 @@ def test_deck_editor_can_be_made_small(app, store):
         assert hint.width() <= 600 and hint.height() <= 400, hint
         screen = dlg.screen().availableGeometry()
         assert dlg.height() <= screen.height() and dlg.width() <= screen.width()
+
+
+def test_interval_text_in_study_days():
+    """Within today: minutes or hours; a later study day (from 04:00): days."""
+    from datetime import datetime, timedelta, timezone
+    from vocab.gui.common import interval_text
+    utc = timezone.utc
+    now = datetime(2026, 11, 30, 13, 0, tzinfo=utc)             # the study day began at 04:00
+    tomorrow = datetime(2026, 12, 1, 4, 0, tzinfo=utc)           # Good: 04:00 tomorrow
+    assert interval_text(tomorrow, now, utc) == "1 day"          # not "15 h"
+    assert interval_text(now + timedelta(minutes=10), now, utc) == "10 min"
+    assert interval_text(now + timedelta(hours=5), now, utc) == "5 h"
+    assert interval_text(datetime(2026, 12, 1, 2, 0, tzinfo=utc), now, utc) == "13 h"  # before 04:00
+    assert interval_text(datetime(2026, 12, 4, 4, 0, tzinfo=utc), now, utc) == "4 days"
+    late = datetime(2026, 11, 30, 23, 30, tzinfo=utc)
+    assert interval_text(tomorrow, late, utc) == "1 day"         # also late in the evening
+    assert interval_text(datetime(2027, 3, 1, 4, 0, tzinfo=utc), now, utc) == "3 months"
+    assert interval_text(datetime(2027, 1, 15, 4, 0, tzinfo=utc), now, utc) == "1.5 months"
+    assert interval_text(datetime(2027, 12, 1, 4, 0, tzinfo=utc), now, utc) == "1 year"
+    assert interval_text(datetime(2028, 6, 1, 4, 0, tzinfo=utc), now, utc) == "1.5 years"
