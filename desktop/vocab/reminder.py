@@ -14,7 +14,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -26,6 +26,11 @@ AGENT_LABEL = "io.github.ch-jensen.vocab.reminder"         # macOS LaunchAgent
 META_TIME = "reminder_time"                                # "HH:MM", or absent when off
 META_COMMAND = "reminder_command"                          # what was registered, to re-register
 META_REPEAT = "reminder_repeat"                            # "1": check again every few hours
+META_LAST_SHOWN = "reminder_last_shown"                    # when the last notification was shown
+MIN_GAP = timedelta(minutes=55)                            # at most one notification an hour
+# Raised when the registered task or agent changes, so the app registers it again
+# after an update (2: wake, log-on and unlock triggers).
+LAYOUT = 2
 DEFAULT_TIME = "08:00"
 REPEAT_HOURS = 3                                           # checks again every 3 hours ...
 LAST_HOUR = 21                                             # ... the last one at 21:00 at the latest
@@ -113,9 +118,24 @@ def describe(at: str, repeat: bool = True) -> str:
 
 
 # --- Windows: Task Scheduler ----------------------------------------------
-def task_xml(command: list[str], at: str, repeat: bool = True) -> str:
-    """A daily task for the current user, with a trigger per check. If the computer
-    was off or asleep at a check, the task runs as soon as possible afterwards."""
+WAKE_QUERY = ("<QueryList><Query Id=\"0\" Path=\"System\"><Select Path=\"System\">"
+              "*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]"
+              "</Select></Query></QueryList>")
+
+
+def windows_user() -> str | None:
+    """DOMAIN\\user of the current user, for the log-on and unlock triggers."""
+    user, domain = os.environ.get("USERNAME"), os.environ.get("USERDOMAIN")
+    return f"{domain}\\{user}" if user and domain else None
+
+
+def task_xml(command: list[str], at: str, repeat: bool = True, user: str | None = None) -> str:
+    """A daily task for the current user, with a trigger per check.
+
+    Windows does not reliably run a missed check after sleep, even with
+    StartWhenAvailable, so the task also runs a minute after the computer wakes up
+    and, for `user`, after logging on and unlocking. Those extra runs notify only
+    within the reminder hours and at most once an hour (see `should_notify`)."""
     args = subprocess.list2cmdline(command[1:])
     triggers = "".join(f"""
     <CalendarTrigger>
@@ -123,6 +143,25 @@ def task_xml(command: list[str], at: str, repeat: bool = True) -> str:
       <Enabled>true</Enabled>
       <ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>
     </CalendarTrigger>""" for h, m in check_times(at, repeat))
+    triggers += f"""
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Subscription>{escape(WAKE_QUERY)}</Subscription>
+      <Delay>PT1M</Delay>
+    </EventTrigger>"""
+    if user:
+        triggers += f"""
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>{escape(user)}</UserId>
+      <Delay>PT1M</Delay>
+    </LogonTrigger>
+    <SessionStateChangeTrigger>
+      <Enabled>true</Enabled>
+      <StateChange>SessionUnlock</StateChange>
+      <UserId>{escape(user)}</UserId>
+      <Delay>PT1M</Delay>
+    </SessionStateChangeTrigger>"""
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>Shows a notification when Vocab has words for you to review.</Description></RegistrationInfo>
@@ -153,7 +192,7 @@ def _run(cmd: list[str]) -> subprocess.CompletedProcess:
 def _install_windows(command: list[str], at: str, repeat: bool) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "task.xml"
-        path.write_text(task_xml(command, at, repeat), encoding="utf-16")
+        path.write_text(task_xml(command, at, repeat, windows_user()), encoding="utf-16")
         r = _run(["schtasks", "/Create", "/TN", TASK_NAME, "/XML", str(path), "/F"])
     if r.returncode:
         raise OSError((r.stderr or r.stdout).strip() or "schtasks failed")
@@ -224,7 +263,7 @@ def enable(store: Store, at: str, repeat: bool = True) -> None:
         raise OSError("Reminders are only available on Windows and macOS.")
     store.set_meta(META_TIME, at)
     store.set_meta(META_REPEAT, "1" if repeat else "0")
-    store.set_meta(META_COMMAND, subprocess.list2cmdline(command))
+    store.set_meta(META_COMMAND, registration(command))
 
 
 def disable(store: Store) -> None:
@@ -232,18 +271,24 @@ def disable(store: Store) -> None:
         _remove_windows()
     elif sys.platform == "darwin":
         _remove_mac()
-    store.con.execute("DELETE FROM meta WHERE key IN (?, ?, ?)",
-                      (META_TIME, META_COMMAND, META_REPEAT))
+    store.con.execute("DELETE FROM meta WHERE key IN (?, ?, ?, ?)",
+                      (META_TIME, META_COMMAND, META_REPEAT, META_LAST_SHOWN))
     store.con.commit()
+
+
+def registration(command: list[str]) -> str:
+    """What was registered: the command and the layout of the task."""
+    return f"{subprocess.list2cmdline(command)} #layout {LAYOUT}"
 
 
 def refresh(store: Store) -> None:
     """At start-up: register the reminder again if the app has moved (e.g. after an
-    update to another folder), so the system never runs an old path."""
+    update to another folder) or the task has changed (LAYOUT), so the system never
+    runs an old path or an old task."""
     at = current(store)
     if not at or not supported():
         return
-    if store.get_meta(META_COMMAND) != subprocess.list2cmdline(check_command(store.user_db)):
+    if store.get_meta(META_COMMAND) != registration(check_command(store.user_db)):
         try:
             enable(store, at, repeats(store))
         except OSError:
@@ -282,10 +327,48 @@ def notify(n: int, open_app) -> None:
     tray.hide()
 
 
-def run_check(user_db: Path | None = None, bhsa_db: Path | None = None) -> int:
+def should_notify(store: Store, now: datetime) -> bool:
+    """Whether a check at `now` may show a notification: the reminder is on, it is
+    within the reminder hours (from the chosen time to an hour after the last
+    check), and no notification was shown in the last hour. Scheduled checks are
+    always within the hours; this keeps the wake, log-on and unlock checks quiet
+    at night and when the screen is unlocked several times in a row."""
+    at = current(store)
+    if not at:
+        return False                       # turned off (an old task may still exist)
+    times = check_times(at, repeats(store))
+    local = now.astimezone()
+    minute = local.hour * 60 + local.minute
+    first = times[0][0] * 60 + times[0][1]
+    last = times[-1][0] * 60 + times[-1][1] + 59
+    if not first <= minute <= last:
+        return False
+    shown = store.get_meta(META_LAST_SHOWN)
+    if shown:
+        try:
+            if now - datetime.fromisoformat(shown) < MIN_GAP:
+                return False
+        except ValueError:
+            pass
+    return True
+
+
+def run_check(user_db: Path | None = None, bhsa_db: Path | None = None,
+              now: datetime | None = None) -> int:
     """``--check-due``: notify if words are due; exit quietly otherwise."""
     user_db = Path(user_db) if user_db else default_user_db()
-    n = count_in_file(user_db, Path(bhsa_db) if bhsa_db else None)
+    now = now or datetime.now(timezone.utc)
+    if not user_db.exists():
+        return 0
+    try:
+        with Store(user_db, Path(bhsa_db) if bhsa_db else None) as store:
+            if not should_notify(store, now):
+                return 0
+            n = due_words(store, now)
+            if n:
+                store.set_meta(META_LAST_SHOWN, now.astimezone(timezone.utc).isoformat())
+    except (sqlite3.Error, OSError, RuntimeError):
+        return 0
     if n:
         extra = ["--user-db", str(user_db)] if user_db != default_user_db() else []
         notify(n, lambda: subprocess.Popen([*app_command(), *extra]))

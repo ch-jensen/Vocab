@@ -72,11 +72,40 @@ def test_run_check_notifies_only_when_due(store, monkeypatch):
     shown = []
     monkeypatch.setattr(reminder, "notify", lambda n, open_app: shown.append(n))
     decks.create_deck(store, "Frequency", DeckConfig(plan_id="hebrew-frequency"))
-    assert reminder.run_check(store.user_db) == 0
+    store.set_meta(reminder.META_TIME, "08:00")          # the reminder is on
+    nine = local(9, 0)
+    assert reminder.run_check(store.user_db, now=nine) == 0
     assert shown == []                                   # nothing due: silent
     add_card(store, hebrew_keys(store, 1)[0], 2, NOW - timedelta(days=400))
-    reminder.run_check(store.user_db)
+    reminder.run_check(store.user_db, now=nine)
     assert shown == [1]
+    reminder.run_check(store.user_db, now=nine + timedelta(minutes=20))   # unlocked again
+    assert shown == [1]                                  # at most once an hour
+    reminder.run_check(store.user_db, now=local(11, 0))  # the next scheduled check
+    assert shown == [1, 1]
+
+
+def local(hour, minute):
+    """Today at hour:minute local time (the reminder hours are local)."""
+    return datetime(2026, 12, 1, hour, minute).astimezone()
+
+
+def test_should_notify_only_within_reminder_hours(store):
+    assert not reminder.should_notify(store, local(9, 0))          # reminder off
+    store.set_meta(reminder.META_TIME, "08:00")                    # 08:00 ... 20:00
+    assert not reminder.should_notify(store, local(6, 30))         # woke up early: quiet
+    assert reminder.should_notify(store, local(8, 0))
+    assert reminder.should_notify(store, local(20, 59))            # an hour after the last check
+    assert not reminder.should_notify(store, local(21, 0))
+    assert not reminder.should_notify(store, local(23, 30))        # unlocked at night: quiet
+    store.set_meta(reminder.META_REPEAT, "0")                      # 08:00 only
+    assert reminder.should_notify(store, local(8, 45))
+    assert not reminder.should_notify(store, local(9, 30))
+    store.set_meta(reminder.META_REPEAT, "1")
+    store.set_meta(reminder.META_LAST_SHOWN,
+                   local(10, 0).astimezone(timezone.utc).isoformat())
+    assert not reminder.should_notify(store, local(10, 30))        # shown half an hour ago
+    assert reminder.should_notify(store, local(11, 0))
 
 
 def test_check_command(tmp_path):
@@ -113,6 +142,23 @@ def test_task_xml():
         reminder.task_xml(["x"], "25:00")
 
 
+def test_task_xml_wake_logon_unlock():
+    doc = xml.dom.minidom.parseString(
+        reminder.task_xml(["x"], "08:00", user="PC\\Ann").split("\n", 1)[1])
+    tags = lambda tag: doc.getElementsByTagName(tag)
+    assert len(tags("CalendarTrigger")) == 5
+    wake = tags("EventTrigger")[0]
+    query = wake.getElementsByTagName("Subscription")[0].firstChild.data
+    assert "Power-Troubleshooter" in query and "EventID=1" in query
+    assert tags("LogonTrigger")[0].getElementsByTagName("UserId")[0].firstChild.data == "PC\\Ann"
+    unlock = tags("SessionStateChangeTrigger")[0]
+    assert unlock.getElementsByTagName("StateChange")[0].firstChild.data == "SessionUnlock"
+    assert all(t.getElementsByTagName("Delay")[0].firstChild.data == "PT1M"
+               for t in (wake, tags("LogonTrigger")[0], unlock))
+    no_user = reminder.task_xml(["x"], "08:00")                  # no user known: wake only
+    assert "<EventTrigger>" in no_user and "LogonTrigger" not in no_user
+
+
 def test_agent_plist():
     data = plistlib.loads(reminder.agent_plist(["/Applications/Vocab.app/Contents/MacOS/Vocab",
                                                 "--check-due"], "18:30"))
@@ -139,6 +185,12 @@ def test_enable_disable_refresh(store, monkeypatch):
     store.set_meta(reminder.META_COMMAND, "old path")    # the app has moved
     reminder.refresh(store)
     assert calls[-1] == ("on", "08:15", False)             # keeps the repeat setting
+    registered = store.get_meta(reminder.META_COMMAND)
+    store.set_meta(reminder.META_COMMAND, registered.replace(f"#layout {reminder.LAYOUT}",
+                                                             "#layout 1"))
+    n = len(calls)
+    reminder.refresh(store)                              # registered by an older version
+    assert len(calls) == n + 1
     reminder.disable(store)
     assert reminder.current(store) is None and calls[-1] == ("off",)
 
