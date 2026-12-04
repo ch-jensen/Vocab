@@ -257,17 +257,24 @@ def test_gloss_dialog_from_study(app, store):
     assert "✗" in page.feedback.text()
     assert "edit-gloss" in page.facts.text()
     dlg = GlossDialog(store, "hbo:>MR[", "English")
-    assert dlg.fields["default"].placeholderText() == "say"
+    assert dlg.fields["default"].text() == "say"           # the gloss in use, ready to edit
+    assert not dlg.resets["default"].isEnabled()           # nothing to reset yet
     assert "qal" in dlg.fields
     dlg.fields["default"].setText("say, speak")
+    assert dlg.resets["default"].isEnabled()
     dlg.save()
     assert store.glosses("hbo:>MR[", "English")["default"] == "say, speak"
     # Saving the built-in text again removes the user's own entry.
     dlg2 = GlossDialog(store, "hbo:>MR[", "English")
     assert dlg2.fields["default"].text() == "say, speak"
-    dlg2.fields["default"].setText("say")
+    dlg2.resets["default"].click()                        # Reset: the built-in gloss again
+    assert dlg2.fields["default"].text() == "say"
     dlg2.save()
     assert store.con.execute("SELECT COUNT(*) FROM user_glosses").fetchone()[0] == 0
+    dlg3 = GlossDialog(store, "hbo:>MR[", "English")       # an empty field: built-in too
+    dlg3.fields["default"].clear()
+    dlg3.save()
+    assert store.glosses("hbo:>MR[", "English")["default"] == "say"
 
 
 def test_bar_chart_scale():
