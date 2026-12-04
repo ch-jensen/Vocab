@@ -9,10 +9,10 @@ from __future__ import annotations
 import argparse
 import sys
 
-from PySide6.QtCore import QEvent, QRunnable, QThreadPool, QTimer
-from PySide6.QtGui import QAction, QFontDatabase, QIcon, QKeySequence
+from PySide6.QtCore import QEvent, QRunnable, Qt, QThreadPool, QTimer
+from PySide6.QtGui import QAction, QColor, QFontDatabase, QIcon, QKeySequence, QPalette
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMainWindow, QMessageBox,
-                               QStackedWidget)
+                               QStackedWidget, QStyleFactory)
 
 from .. import __version__
 from .. import glosses, reminder
@@ -34,7 +34,8 @@ QFrame#rule { color: #e2e8f0; }
 QLineEdit { padding: 8px; font-size: 14pt; border: 1px solid #cbd5e0; border-radius: 6px; }
 QLineEdit:focus { border-color: #b7791f; }
 QLineEdit#chapters { padding: 0px 6px; font-size: 11pt; border-radius: 3px; }
-QPushButton { padding: 7px 16px; border: 1px solid #cbd5e0; border-radius: 6px; background: #ffffff; }
+QPushButton { padding: 7px 16px; border: 1px solid #cbd5e0; border-radius: 6px; background: #ffffff;
+              color: #1a202c; }
 QPushButton:hover { border-color: #b7791f; }
 QPushButton:focus { border: 2px solid #b7791f; }
 QPushButton:disabled { color: #a0aec0; }
@@ -74,6 +75,7 @@ QTableWidget { font-size: 12pt; selection-background-color: #fbe3b0; selection-c
 def configure(app: QApplication) -> None:
     app.setApplicationName("Vocab")
     app.setStyle("Fusion")
+    use_light_colours(app)
     # Bundled fonts (Ezra SIL), used when no better Hebrew font is installed.
     for font_file in sorted((APP_ROOT / "fonts").glob("*.ttf")):
         QFontDatabase.addApplicationFont(str(font_file))
@@ -85,6 +87,22 @@ def configure(app: QApplication) -> None:
     app.setFont(font)
     app.setStyleSheet(STYLE)
 
+
+
+def use_light_colours(app: QApplication) -> None:
+    """Always use Vocab's light colours, also when the system is in dark mode.
+
+    The stylesheet gives buttons, cards and tiles light backgrounds; with a dark
+    system palette (macOS, Windows) their text became white on white. So the app
+    asks for the light colour scheme (window frames too, Qt 6.8+) and sets
+    Fusion's light palette, which system theme changes don't replace."""
+    hints = app.styleHints()
+    if hasattr(hints, "setColorScheme"):
+        hints.setColorScheme(Qt.ColorScheme.Light)
+    palette = QStyleFactory.create("Fusion").standardPalette()
+    palette.setColor(QPalette.PlaceholderText, QColor("#8a8f98"))
+    palette.setColor(QPalette.Link, QColor("#2a5db0"))
+    app.setPalette(palette)
 
 
 class MainWindow(QMainWindow):

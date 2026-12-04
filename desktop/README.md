@@ -194,6 +194,10 @@ python3 build_db.py                                  # needs text-fabric and the
 dist/Vocab.app/Contents/MacOS/Vocab --self-test selftest.txt
 ```
 
+**Dark mode.** Vocab always uses its light colours (`use_light_colours` in `gui/app.py`: the light
+colour scheme and Fusion's light palette). The stylesheet gives buttons and cards white
+backgrounds, so with the system's dark palette their text was white on white.
+
 **Not notarized.** PyInstaller signs the app ad hoc (required on Apple Silicon), but it isn't signed
 with an Apple Developer ID or notarized, so Gatekeeper asks for confirmation the first time (System
 Settings → Privacy & Security → *Open Anyway*). Notarization needs an Apple Developer account
