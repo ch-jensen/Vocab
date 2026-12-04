@@ -10,18 +10,17 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, 
 from .. import deckfile, decks, stats
 from ..session import StudySession
 from ..store import Store
-from .common import BAD, GOOD, MUTED
+from .theme import C
 from .counts import DUE_TIP, LEARNING_TIP, NEW_TIP, learning_text
 from .deck_editor import DeckEditor
 from .charts import WeekBars
 from .stats_page import StackedBar
 
 # A soft colour per corpus for the deck's corpus label: (background, text).
-CORPUS_COLOURS = {"bhsa": ("#fbefd9", "#7a4e0c"), "n1904": ("#e3eefb", "#1d5aa6")}
 
 
 def corpus_pill(corpus: str) -> QLabel:
-    bg, fg = CORPUS_COLOURS.get(corpus, ("#edf2f7", "#4a5568"))
+    bg, fg = C.pills.get(corpus, C.pills[""])
     pill = QLabel(decks.CORPUS_LABELS.get(corpus, corpus))
     pill.setObjectName("pill")
     pill.setStyleSheet(f"QLabel#pill {{ background: {bg}; color: {fg}; border-radius: 9px; "
@@ -32,8 +31,8 @@ def corpus_pill(corpus: str) -> QLabel:
 
 def figure(caption: str, value: str, extra: str = "", tip: str = "") -> QLabel:
     """A caption in grey above a value in bold (optionally with a grey note after it)."""
-    note = f' <span style="color:#718096; font-size:10pt;">{extra}</span>' if extra else ""
-    label = QLabel(f'<span style="color:#718096;">{caption}</span><br>'
+    note = f' <span style="color:{C.muted}; font-size:10pt;">{extra}</span>' if extra else ""
+    label = QLabel(f'<span style="color:{C.muted};">{caption}</span><br>'
                    f'<span style="font-size:14pt; font-weight:600;">{value}</span>{note}')
     label.setToolTip(tip)
     return label
@@ -168,15 +167,15 @@ class DeckCard(QFrame):
         right = QHBoxLayout()
         right.setSpacing(18)
         for key, number, label, colour, tip in (
-                ("new", str(c.new), "new", GOOD, NEW_TIP),
-                ("learning", learning_text(c), "learning", BAD, LEARNING_TIP),
-                ("due", str(c.review), "due", "#1a202c", DUE_TIP)):
+                ("new", str(c.new), "new", C.good, NEW_TIP),
+                ("learning", learning_text(c), "learning", C.bad, LEARNING_TIP),
+                ("due", str(c.review), "due", C.text, DUE_TIP)):
             box = QVBoxLayout()
             box.setSpacing(0)
             value = QLabel(number)
             value.setObjectName("deckFigure")
             value.setAlignment(Qt.AlignCenter)
-            value.setStyleSheet(f"color: {colour if number not in ('0', '') else MUTED};")
+            value.setStyleSheet(f"color: {colour if number not in ('0', '') else C.muted};")
             caption = QLabel(label)
             caption.setObjectName("muted")
             caption.setAlignment(Qt.AlignCenter)

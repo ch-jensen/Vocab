@@ -615,21 +615,3 @@ def test_interval_text_in_study_days():
     assert interval_text(datetime(2027, 1, 15, 4, 0, tzinfo=utc), now, utc) == "1.5 months"
     assert interval_text(datetime(2027, 12, 1, 4, 0, tzinfo=utc), now, utc) == "1 year"
     assert interval_text(datetime(2028, 6, 1, 4, 0, tzinfo=utc), now, utc) == "1.5 years"
-
-
-def test_light_colours_in_dark_mode(app):
-    """A dark system palette (macOS/Windows dark mode) must not give white text on the
-    stylesheet's white buttons: Vocab always uses its light palette."""
-    from PySide6.QtGui import QColor, QPalette
-    from vocab.gui.app import configure
-    dark = QPalette()
-    for role in (QPalette.WindowText, QPalette.ButtonText, QPalette.Text):
-        dark.setColor(role, QColor("#ffffff"))
-    dark.setColor(QPalette.Window, QColor("#323232"))
-    app.setPalette(dark)
-    configure(app)
-    palette = app.palette()
-    for role in (QPalette.WindowText, QPalette.ButtonText, QPalette.Text):
-        assert palette.color(role).lightness() < 80, role         # dark text
-    assert palette.color(QPalette.Window).lightness() > 200       # light window
-    assert "color: #1a202c" in app.styleSheet().split("QPushButton {", 1)[1].split("}", 1)[0]

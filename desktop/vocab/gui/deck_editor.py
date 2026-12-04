@@ -14,6 +14,7 @@ from ..decks import (CORPORA, CORPUS_LANGUAGES, Deck, DeckConfig, Passage, forma
                      parse_chapters, passages_by_book)
 from ..store import Store
 from .common import GREEK_LABELS, POS_LABELS, TENSE_LABELS, stem_label
+from .theme import C
 
 MAX_RANK = 9999
 
@@ -129,7 +130,7 @@ class BookChapters(QWidget):
             self.edits[row].setStyleSheet("")
             return None
         except ValueError as exc:
-            self.edits[row].setStyleSheet("QLineEdit#chapters { border: 2px solid #c53030; }")
+            self.edits[row].setStyleSheet(f"QLineEdit#chapters {{ border: 2px solid {C.bad}; }}")
             return f"{english}: {exc}"
 
     def set_all(self, state: bool) -> None:
@@ -473,7 +474,7 @@ class DeckEditor(QDialog):
         try:
             cfg = self.config()
         except ValueError as exc:
-            self.count.setText(f'<span style="color:#c53030">{exc}</span>')
+            self.count.setText(f'<span style="color:{C.bad}">{exc}</span>')
             return
         self._generation += 1
         self.count.setText("Counting words…")
@@ -484,7 +485,7 @@ class DeckEditor(QDialog):
         if generation != self._generation:
             return                                  # settings changed since; a newer count follows
         if isinstance(result, Exception):
-            self.count.setText(f'<span style="color:#c53030">Could not count the words: {result}</span>')
+            self.count.setText(f'<span style="color:{C.bad}">Could not count the words: {result}</span>')
         else:
             self.count.setText(f"{result} words in this deck")
 

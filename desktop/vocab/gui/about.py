@@ -13,6 +13,7 @@ from ..answers import (DEFAULT_REFERENCE_MS, FAST_FACTOR, MAX_REFERENCE_MS, MIN_
 from ..optimize import MIN_REVIEWS
 from ..stats import MATURE_DAYS
 from ..store import APP_ROOT, DAY_ROLLOVER_HOUR
+from .theme import C, themed
 
 AUTHOR = "Christian Canu Højgaard"
 YEARS = "2020–2026"
@@ -158,7 +159,7 @@ are corrected in Vocab.</p>
 def page(html: str) -> QTextBrowser:
     view = QTextBrowser()
     view.setOpenExternalLinks(True)
-    view.setHtml(html)
+    view.setHtml(themed(html))
     view.setFrameShape(QTextBrowser.NoFrame)
     return view
 
@@ -175,7 +176,7 @@ class AboutDialog(QDialog):
             icon.setPixmap(QPixmap(str(png)).scaled(64, 64, Qt.KeepAspectRatio,
                                                     Qt.SmoothTransformation))
         title = QLabel(f"<span style='font-size:20pt; font-weight:600;'>Vocab</span>"
-                       f"<br><span style='color:#718096;'>Version {__version__} · "
+                       f"<br><span style='color:{C.muted};'>Version {__version__} · "
                        f"© {YEARS} {AUTHOR}</span>")
         header = QHBoxLayout()
         header.addWidget(icon)

@@ -8,7 +8,8 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QLabel, Q
 
 from .. import glosses
 from ..store import Store
-from .common import MUTED, hebrew_font, stem_label
+from .common import hebrew_font, stem_label
+from .theme import C
 
 
 class GlossDialog(QDialog):
@@ -25,7 +26,7 @@ class GlossDialog(QDialog):
         note = QLabel("Separate alternative answers with commas or semicolons. "
                       "Leave a field empty to use the built-in gloss (shown greyed out).")
         note.setWordWrap(True)
-        note.setStyleSheet(f"color: {MUTED};")
+        note.setStyleSheet(f"color: {C.muted};")
 
         self.builtin = glosses.builtin_glosses(store, lex_id, gloss_language)
         current = store.glosses(lex_id, gloss_language)

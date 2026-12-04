@@ -121,6 +121,7 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
 * **Glosses.** Hebrew: English (from the BHSA) and Danish. Greek: Danish, English, Dutch,
   Portuguese, Swahili and (partly) Spanish, from Bible Online Learner. Edit any gloss while
   studying, or import a `[Language]_glosses.csv` file to study with glosses in another language.
+* **Light and dark mode.** Vocab follows your system's setting, or choose *View → Appearance*.
 * **From the notebook version.** Progress saved by the notebook version (`English_score.csv`,
   `Danish_score.csv`) can be imported with *File → Import scores*.
 

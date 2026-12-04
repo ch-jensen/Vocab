@@ -44,10 +44,6 @@ STEM_LABELS = {
     "etpa": "etpaal", "etpe": "etpeel",
 }
 
-ACCENT = "#b7791f"      # highlight colour for the word being asked
-GOOD = "#2f855a"
-BAD = "#c53030"
-MUTED = "#718096"
 
 
 def text_font(language: str, point_size: int) -> QFont:

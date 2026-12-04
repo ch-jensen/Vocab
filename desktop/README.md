@@ -194,9 +194,13 @@ python3 build_db.py                                  # needs text-fabric and the
 dist/Vocab.app/Contents/MacOS/Vocab --self-test selftest.txt
 ```
 
-**Dark mode.** Vocab always uses its light colours (`use_light_colours` in `gui/app.py`: the light
-colour scheme and Fusion's light palette). The stylesheet gives buttons and cards white
-backgrounds, so with the system's dark palette their text was white on white.
+**Light and dark mode** (`gui/theme.py`). Vocab follows the system's setting, also when it changes
+while the app is open, or the user's choice in *View → Appearance* (System, Light, Dark; kept with
+`QSettings`). Every colour is named once in `LIGHT` and `DARK`; code asks for `C.muted`, never a
+hex value, and the style sheet is a template filled from the colours in use. When the mode
+changes, `theme.apply` sets the palette and style sheet and swaps the colours already written
+into open labels and widgets (the `INLINE` colours, which must stay distinct in each mode), so
+the study screen keeps its state. Charts read their colours when they paint.
 
 **Not notarized.** PyInstaller signs the app ad hoc (required on Apple Silicon), but it isn't signed
 with an Apple Developer ID or notarized, so Gatekeeper asks for confirmation the first time (System
