@@ -10,10 +10,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QVBoxLayout, QWidget, QFrame, QScrollArea)
 
 from .. import decks
-from ..decks import (CORPORA, CORPUS_LANGUAGES, Deck, DeckConfig, Passage, format_chapters,
-                     parse_chapters, passages_by_book)
+from ..decks import (CORPORA, CORPUS_LANGUAGES, Deck, DeckConfig, Passage, format_passages,
+                     parse_passages, passages_by_book)
 from ..store import Store
 from .common import GREEK_LABELS, POS_LABELS, TENSE_LABELS, stem_label
+from .theme import C
 
 MAX_RANK = 9999
 
@@ -70,17 +71,21 @@ def scrolled(page: QWidget) -> QScrollArea:
 
 
 class BookChapters(QWidget):
-    """A table of books, each with a checkbox and its own chapters (e.g. '1-11, 37-50')."""
+    """A table of books, each with a checkbox and its own chapters and verses
+    (e.g. '1-11; 37-50' or '2:4-3:24; 12:1-9')."""
 
     changed = Signal()
 
     def __init__(self, books: list[tuple[str, str, int]], passages: list[Passage] | None,
-                 parent=None):
+                 verse_counts, parent=None):
         super().__init__(parent)
         self._books = books
+        self._verse_counts = verse_counts         # book -> {chapter: number of verses}
+        self._verses: dict[str, dict[int, int]] = {}
         chosen = passages_by_book(passages)
         self.table = QTableWidget(len(books), 2)
-        self.table.setHorizontalHeaderLabels(["Book", "Chapters, e.g. 1-3; 11; 45-48 (empty = whole book)"])
+        self.table.setHorizontalHeaderLabels(
+            ["Book", "Chapters or verses (empty = whole book)"])
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
@@ -96,10 +101,13 @@ class BookChapters(QWidget):
             edit = QLineEdit()
             edit.setObjectName("chapters")
             edit.setPlaceholderText(f"1–{last}")
-            edit.setToolTip(f"{english} has {last} chapters. Separate parts with semicolons, e.g. 1-3; 11; 45-48")
+            edit.setToolTip(f"{english} has {last} chapters. Write chapters (1-3; 11), verses "
+                            f"(45:1-10; 11:5) or a range across chapters (2:4-3:24), separated "
+                            f"by semicolons.")
             if book in chosen:
-                ranges = [(a, min(b, last)) for a, b in chosen[book]]
-                edit.setText(format_chapters(ranges, last))
+                verses = self.verses(book)
+                ranges = [(a, va, min(b, last), vb) for a, va, b, vb in chosen[book]]
+                edit.setText(format_passages(ranges, verses))
             edit.textEdited.connect(lambda _text, r=row: self._edited(r))
             self.table.setCellWidget(row, 1, edit)
             self.edits.append(edit)
@@ -110,6 +118,10 @@ class BookChapters(QWidget):
             link = QLabel(f'<a href="#">{text}</a>')
             link.linkActivated.connect(lambda _=None, st=state: self.set_all(st))
             links.addWidget(link)
+        hint = QLabel("e.g. 1-3; 11 · 45:1-10 · 2:4-3:24")
+        hint.setObjectName("muted")
+        links.addSpacing(12)
+        links.addWidget(hint)
         links.addStretch()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -122,14 +134,19 @@ class BookChapters(QWidget):
         self._validate(row)
         self.changed.emit()
 
+    def verses(self, book: str) -> dict[int, int]:
+        if book not in self._verses:
+            self._verses[book] = self._verse_counts(book)
+        return self._verses[book]
+
     def _validate(self, row: int) -> str | None:
-        _book, english, last = self._books[row]
+        book, english, _last = self._books[row]
         try:
-            parse_chapters(self.edits[row].text(), last)
+            parse_passages(self.edits[row].text(), self.verses(book))
             self.edits[row].setStyleSheet("")
             return None
         except ValueError as exc:
-            self.edits[row].setStyleSheet("QLineEdit#chapters { border: 2px solid #c53030; }")
+            self.edits[row].setStyleSheet(f"QLineEdit#chapters {{ border: 2px solid {C.bad}; }}")
             return f"{english}: {exc}"
 
     def set_all(self, state: bool) -> None:
@@ -159,11 +176,11 @@ class BookChapters(QWidget):
             error = self._validate(row)
             if error:
                 raise ValueError(error)
-            ranges = parse_chapters(self.edits[row].text(), last)
-            if ranges != [(1, last)]:
+            ranges = parse_passages(self.edits[row].text(), self.verses(book))
+            if ranges != [(1, None, last, None)]:
                 whole = False
-            out += [Passage(book) if (a, b) == (1, last) else Passage(book, a, b)
-                    for a, b in ranges]
+            out += [Passage(book) if r == (1, None, last, None) else Passage(book, r[0], r[2], r[1], r[3])
+                    for r in ranges]
         if whole:
             return None
         if not out:
@@ -350,7 +367,7 @@ class DeckEditor(QDialog):
                              ("without", "only without a suffix")):
             self.suffix.addItem(label, value)
         self.suffix.setCurrentIndex(self.suffix.findData(cfg.suffix))
-        self.books = BookChapters(store.books(cfg.corpus), cfg.passages)
+        self.books = BookChapters(store.books(cfg.corpus), cfg.passages, store.verse_counts)
 
         forms = QWidget()
         ff = QFormLayout(forms)
@@ -368,7 +385,7 @@ class DeckEditor(QDialog):
             ff.addRow("Verbal stem", with_buttons(self.stems))
             ff.addRow("Tense", with_buttons(self.tenses))
             ff.addRow("Pronominal suffix", self.suffix)
-        ff.addRow("Books and\nchapters", self.books)
+        ff.addRow("Books,\nchapters\nand verses", self.books)
 
         # --- Study tab ---
         self.gloss = QComboBox()
@@ -473,7 +490,7 @@ class DeckEditor(QDialog):
         try:
             cfg = self.config()
         except ValueError as exc:
-            self.count.setText(f'<span style="color:#c53030">{exc}</span>')
+            self.count.setText(f'<span style="color:{C.bad}">{exc}</span>')
             return
         self._generation += 1
         self.count.setText("Counting words…")
@@ -484,7 +501,7 @@ class DeckEditor(QDialog):
         if generation != self._generation:
             return                                  # settings changed since; a newer count follows
         if isinstance(result, Exception):
-            self.count.setText(f'<span style="color:#c53030">Could not count the words: {result}</span>')
+            self.count.setText(f'<span style="color:{C.bad}">Could not count the words: {result}</span>')
         else:
             self.count.setText(f"{result} words in this deck")
 

@@ -257,17 +257,24 @@ def test_gloss_dialog_from_study(app, store):
     assert "✗" in page.feedback.text()
     assert "edit-gloss" in page.facts.text()
     dlg = GlossDialog(store, "hbo:>MR[", "English")
-    assert dlg.fields["default"].placeholderText() == "say"
+    assert dlg.fields["default"].text() == "say"           # the gloss in use, ready to edit
+    assert not dlg.resets["default"].isEnabled()           # nothing to reset yet
     assert "qal" in dlg.fields
     dlg.fields["default"].setText("say, speak")
+    assert dlg.resets["default"].isEnabled()
     dlg.save()
     assert store.glosses("hbo:>MR[", "English")["default"] == "say, speak"
     # Saving the built-in text again removes the user's own entry.
     dlg2 = GlossDialog(store, "hbo:>MR[", "English")
     assert dlg2.fields["default"].text() == "say, speak"
-    dlg2.fields["default"].setText("say")
+    dlg2.resets["default"].click()                        # Reset: the built-in gloss again
+    assert dlg2.fields["default"].text() == "say"
     dlg2.save()
     assert store.con.execute("SELECT COUNT(*) FROM user_glosses").fetchone()[0] == 0
+    dlg3 = GlossDialog(store, "hbo:>MR[", "English")       # an empty field: built-in too
+    dlg3.fields["default"].clear()
+    dlg3.save()
+    assert store.glosses("hbo:>MR[", "English")["default"] == "say"
 
 
 def test_bar_chart_scale():
@@ -615,3 +622,30 @@ def test_interval_text_in_study_days():
     assert interval_text(datetime(2027, 1, 15, 4, 0, tzinfo=utc), now, utc) == "1.5 months"
     assert interval_text(datetime(2027, 12, 1, 4, 0, tzinfo=utc), now, utc) == "1 year"
     assert interval_text(datetime(2028, 6, 1, 4, 0, tzinfo=utc), now, utc) == "1.5 years"
+
+
+def test_deck_editor_verses(app, store):
+    from vocab.decks import Passage
+    from vocab.gui.deck_editor import DeckEditor
+    dlg = DeckEditor(store, None)
+    dlg.custom_radio.setChecked(True)
+    dlg.name.setText("Eden and Abram")
+    dlg.books.set_all(False)
+    dlg.books.set_book("Genesis", "2:4-3:24; 12:1-9")
+    dlg.books.set_book("Jona", "1:1-16")
+    cfg = dlg.config()
+    assert cfg.passages == [Passage("Genesis", 2, 3, 4, None), Passage("Genesis", 12, 12, None, 9),
+                            Passage("Jona", 1, 1)]                    # 1:16 is the last verse
+    dlg.save()
+    again = DeckEditor(store, decks.get_deck(store, "Eden and Abram"))
+    texts = {again.books._books[r][0]: again.books.edits[r].text()
+             for r in range(len(again.books.edits))
+             if again.books.table.item(r, 0).checkState() == Qt.Checked}
+    assert texts == {"Genesis": "2:4–3:24; 12:1–9", "Jona": "1"}   # all of chapter 1
+    assert again.config() == cfg
+    bad = DeckEditor(store, None)
+    bad.custom_radio.setChecked(True)
+    bad.books.set_all(False)
+    bad.books.set_book("Jona", "1:20")                # Jonah 1 has 16 verses
+    with pytest.raises(ValueError, match="verses 1–16"):
+        bad.config()

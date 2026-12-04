@@ -96,7 +96,7 @@ installer build (Phase 5), a python.org Python is the safer choice.
 |---|---|
 | `stats.py` / `gui/stats_page.py` | The **Statistics** screen (*Statistics ›* on the front page): a card per corpus (`CorpusCard`) and overall reviews over the last 30 days and words due over the next 30; *Details* opens `CorpusStatsPage` for one corpus: words learned, in learning, retention, **how much of the text you know**, overall and per book, progress per deck and charts. *Personal scheduling* (`SchedulingSection`) is at the bottom. The functions in `stats.py` take `corpus=` (`None` = all) |
 | `optimize.py` | **Fit to my answers**: fits the FSRS parameters to your own review history with fsrs-rs, the Rust implementation Anki uses, via `fsrs-rs-python` (0.4 MB, no PyTorch). Needs 400 reviews, and the fitted parameters are only kept if they predict your answers better than the current ones. Words imported from the notebook version are left out of the fitting |
-| `glosses.py` / `gui/gloss_dialog.py` | **Edit gloss…** on the study screen, after the answer: your own glosses (general and per stem) override the built-in ones; leave a field empty to go back to the built-in gloss. **File → Import gloss file…** adds a `<Language>_glosses.csv` (the notebook layout), so a new gloss language needs no rebuild; **File → Export glosses…** writes all glosses in a language, yours included, in the same layout |
+| `glosses.py` / `gui/gloss_dialog.py` | **Edit gloss…** on the study screen, after the answer: your own glosses (general and per stem) override the built-in ones. Each field holds the gloss in use, ready to revise or add to; *Reset* (or an empty field) goes back to the built-in gloss. **File → Import gloss file…** adds a `<Language>_glosses.csv` (the notebook layout), so a new gloss language needs no rebuild; **File → Export glosses…** writes all glosses in a language, yours included, in the same layout |
 | `gui/charts.py` | A small column chart drawn with QPainter, with the exact value on hover; `WeekBars`, the 7-day chart on the front page |
 
 A word counts as *learned* once it has graduated from learning. "How much of the text you know"
@@ -156,11 +156,17 @@ Azure Trusted Signing; it can be added to the workflow later.
 
 # Later additions
 
-**Chapters per book.** In the deck editor's *Forms* tab, every book has its own chapter field:
-`1-3; 11; 45-48` (ranges and single chapters separated by semicolons), or empty for the whole book. A book name at the start (`Genesis 1-3`) is ignored. Typing chapters ticks the book; invalid input is
-marked in red and explained. A deck can combine passages from several books
-(`DeckConfig.passages` holds one `Passage` per chapter range; `parse_chapters` and
-`format_chapters` in `decks.py` convert to and from the text form).
+**Chapters and verses per book.** In the deck editor's *Forms* tab, every book has its own field:
+chapters (`1-3; 11`), verses (`45:1-10`, `11:5`) or a range across chapters (`2:4-3:24`),
+separated by semicolons, or empty for the whole book. A book name at the start (`Genesis 1-3`) is
+ignored, and `12.1-3` works as `12:1-3`. Parts are sorted and merged; a range from verse 1 or to a
+chapter's last verse is kept as whole chapters. Typing ticks the book; invalid input (a chapter
+or verse the book doesn't have) is marked in red and explained. A deck can combine passages from
+several books. `DeckConfig.passages` holds one `Passage` per range (book, chapters, and
+`verse_from`/`verse_to` when it starts or ends inside a chapter); `parse_passages` and
+`format_passages` in `decks.py` convert to and from the text form, and `passage_nodes` turns a
+passage into a range of word nodes. The verse fields are saved only when used, so decks with
+whole chapters stay readable by versions of Vocab from before verses.
 
 **Exporting and importing decks** (`deckfile.py`). *Export…* in a deck card's ⋯ menu and *Import deck…* on the
 front page (both also in the File menu) save and load a deck as a `.vocabdeck` file: JSON with the deck's settings, the BHSA
@@ -193,6 +199,14 @@ python3 build_db.py                                  # needs text-fabric and the
 .venv/bin/pyinstaller packaging/vocab.spec --noconfirm
 dist/Vocab.app/Contents/MacOS/Vocab --self-test selftest.txt
 ```
+
+**Light and dark mode** (`gui/theme.py`). Vocab follows the system's setting, also when it changes
+while the app is open, or the user's choice in *View → Appearance* (System, Light, Dark; kept with
+`QSettings`). Every colour is named once in `LIGHT` and `DARK`; code asks for `C.muted`, never a
+hex value, and the style sheet is a template filled from the colours in use. When the mode
+changes, `theme.apply` sets the palette and style sheet and swaps the colours already written
+into open labels and widgets (the `INLINE` colours, which must stay distinct in each mode), so
+the study screen keeps its state. Charts read their colours when they paint.
 
 **Not notarized.** PyInstaller signs the app ad hoc (required on Apple Silicon), but it isn't signed
 with an Apple Developer ID or notarized, so Gatekeeper asks for confirmation the first time (System

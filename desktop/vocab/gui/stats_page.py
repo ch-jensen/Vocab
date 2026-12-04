@@ -13,6 +13,7 @@ from ..decks import CORPORA
 from ..session import fsrs_parameters
 from ..store import Store
 from .charts import BarChart
+from .theme import C
 
 
 def tile(value: str, label: str, tip: str, compact: bool = False) -> QFrame:
@@ -45,9 +46,6 @@ def heading(text: str) -> QLabel:
 
 CORPUS_TEXT = {"bhsa": "the Hebrew Bible", "n1904": "the Greek New Testament"}
 
-MATURE_COLOUR = QColor("#2a78d6")
-YOUNG_COLOUR = QColor("#8fbbee")
-TRACK_COLOUR = QColor("#e8e7e2")
 
 MATURE_TIP = (f"<b>Mature</b>: learned words with an interval of {stats.MATURE_DAYS} days or more. "
               "You have recalled them several times with growing gaps: your solid vocabulary.")
@@ -70,10 +68,10 @@ class StackedBar(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setPen(Qt.NoPen)
         w, h = self.width(), self.height()
-        p.setBrush(TRACK_COLOUR)
+        p.setBrush(QColor(C.track))
         p.drawRoundedRect(QRectF(0, 0, w, h), h / 2, h / 2)
         x = 0.0
-        for value, colour in ((self.mature, MATURE_COLOUR), (self.young, YOUNG_COLOUR)):
+        for value, colour in ((self.mature, QColor(C.series)), (self.young, QColor(C.young))):
             if value <= 0:
                 continue
             seg = max(w * value / self.total, 2)
@@ -87,8 +85,8 @@ def legend() -> QWidget:
     w = QWidget()
     row = QHBoxLayout(w)
     row.setContentsMargins(0, 0, 0, 0)
-    for colour, label, tip in ((MATURE_COLOUR, f"Mature ({stats.MATURE_DAYS}+ days)", MATURE_TIP),
-                               (YOUNG_COLOUR, "Young", YOUNG_TIP)):
+    for colour, label, tip in ((QColor(C.series), f"Mature ({stats.MATURE_DAYS}+ days)", MATURE_TIP),
+                               (QColor(C.young), "Young", YOUNG_TIP)):
         swatch = QLabel()
         swatch.setFixedSize(12, 12)
         swatch.setStyleSheet(f"background: {colour.name()}; border-radius: 3px;")
@@ -219,7 +217,7 @@ class CorpusCard(QFrame):
             return
         self.share = QLabel(
             f'<span style="font-size:18pt; font-weight:600;">{100 * cov.share:.1f}%</span>'
-            f' of the text learned <span style="color:#718096;">· {100 * cov.mature_share:.1f}% mature</span>')
+            f' of the text learned <span style="color:{C.muted};">· {100 * cov.mature_share:.1f}% mature</span>')
         v.addWidget(self.share)
         v.addWidget(StackedBar(cov.mature, cov.known - cov.mature, cov.words))
         decks_text = "1 deck" if n_decks == 1 else f"{n_decks} decks"

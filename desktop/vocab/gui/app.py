@@ -10,12 +10,13 @@ import argparse
 import sys
 
 from PySide6.QtCore import QEvent, QRunnable, QThreadPool, QTimer
-from PySide6.QtGui import QAction, QFontDatabase, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QFontDatabase, QIcon, QKeySequence
 from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMainWindow, QMessageBox,
                                QStackedWidget)
 
 from .. import __version__
 from .. import glosses, reminder
+from . import theme
 from ..migrate import import_score_csv
 from ..store import APP_ROOT, Store
 from .about import AboutDialog
@@ -23,52 +24,6 @@ from .home import HomePage
 from .reminder_dialog import ReminderDialog
 from .stats_page import CorpusStatsPage, StatsPage
 from .study import StudyPage
-
-# The base font size is set with QApplication.setFont, not here: a font size in
-# the style sheet would override the large Hebrew fonts set on labels.
-STYLE = """
-QLabel#title { font-size: 20pt; font-weight: 600; }
-QLabel#subtitle { font-size: 14pt; font-weight: 600; }
-QLabel#muted { color: #718096; }
-QFrame#rule { color: #e2e8f0; }
-QLineEdit { padding: 8px; font-size: 14pt; border: 1px solid #cbd5e0; border-radius: 6px; }
-QLineEdit:focus { border-color: #b7791f; }
-QLineEdit#chapters { padding: 0px 6px; font-size: 11pt; border-radius: 3px; }
-QPushButton { padding: 7px 16px; border: 1px solid #cbd5e0; border-radius: 6px; background: #ffffff; }
-QPushButton:hover { border-color: #b7791f; }
-QPushButton:focus { border: 2px solid #b7791f; }
-QPushButton:disabled { color: #a0aec0; }
-QPushButton:flat { border: none; background: transparent; }
-QProgressBar { background: #e8e7e2; border: none; border-radius: 5px; }
-QProgressBar::chunk { background: #2a78d6; border-radius: 5px; }
-QFrame#tile { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; }
-QLabel#tileValue { font-size: 20pt; font-weight: 600; }
-QFrame#deckCard { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; }
-QFrame#deckCard:hover { border-color: #d6b37a; }
-QFrame#deckCard[selected="true"] { border: 2px solid #b7791f; background: #fffaf0; }
-QLabel#deckName { font-size: 13.5pt; font-weight: 600; }
-QToolButton#more { border: none; border-radius: 6px; color: #4a5568; font-size: 18pt; font-weight: 700;
-                   padding: 0px 6px 4px 6px; }
-QToolButton#more:hover { background: #edf2f7; color: #1a202c; }
-QToolButton#more::menu-indicator { image: none; width: 0px; }
-QMenu { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 4px; }
-QMenu::item { padding: 6px 22px 6px 14px; border-radius: 5px; }
-QMenu::item:selected { background: #fbe3b0; color: #1a202c; }
-QMenu::separator { height: 1px; background: #e2e8f0; margin: 4px 8px; }
-QPushButton#quiet { border: none; background: transparent; color: #8a5a12; padding: 4px 8px; }
-QPushButton#quiet:hover { color: #b7791f; text-decoration: underline; }
-QFrame#newDeckCard { background: transparent; border: 2px dashed #cbd5e0; border-radius: 10px; }
-QFrame#newDeckCard:hover { border-color: #b7791f; background: #fffaf0; }
-QLabel#newDeckPlus { background: #b7791f; color: #ffffff; border-radius: 17px;
-                     font-size: 18pt; font-weight: 600; }
-QLabel#deckFigure { font-size: 15pt; font-weight: 600; }
-QPushButton#primary { background: #b7791f; color: #ffffff; border: 1px solid #b7791f; font-weight: 600; }
-QPushButton#primary:hover { background: #9c6519; }
-QPushButton#primary:disabled { background: #ead9bd; border-color: #ead9bd; color: #ffffff; }
-QFrame#tileCompact { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; }
-QLabel#tileValueCompact { font-size: 12pt; font-weight: 600; }
-QTableWidget { font-size: 12pt; selection-background-color: #fbe3b0; selection-color: #1a202c; }
-"""
 
 
 def configure(app: QApplication) -> None:
@@ -83,8 +38,7 @@ def configure(app: QApplication) -> None:
     font = app.font()
     font.setPointSize(11)
     app.setFont(font)
-    app.setStyleSheet(STYLE)
-
+    theme.install(app)
 
 
 class MainWindow(QMainWindow):
@@ -139,6 +93,21 @@ class MainWindow(QMainWindow):
         quit_action.setShortcut(QKeySequence.Quit)
         quit_action.triggered.connect(self.close)
         file_menu.addAction(quit_action)
+        view_menu = self.menuBar().addMenu("&View")
+        appearance = view_menu.addMenu("&Appearance")
+        group = QActionGroup(self)
+        self.appearance_actions = {}
+        for value, text, tip in (
+                ("system", "&System", "Light or dark, as the system is set (changes with it)."),
+                ("light", "&Light", "Always light."),
+                ("dark", "&Dark", "Always dark.")):
+            action = QAction(text, self, checkable=True)
+            action.setToolTip(tip)
+            action.setChecked(theme.appearance() == value)
+            action.triggered.connect(lambda _=False, v=value: theme.set_appearance(QApplication.instance(), v))
+            group.addAction(action)
+            appearance.addAction(action)
+            self.appearance_actions[value] = action
         help_menu = self.menuBar().addMenu("&Help")
         about = QAction("&About Vocab", self)
         about.setMenuRole(QAction.AboutRole)          # macOS: in the application menu

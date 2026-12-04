@@ -13,10 +13,8 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
-SERIES = QColor("#2a78d6")
-SERIES_HOVER = QColor("#1f5fae")
-AXIS = QColor("#d5d4cf")
-TEXT_MUTED = QColor("#52514e")
+from .theme import C
+
 
 MAX_BAR = 24
 GAP = 2
@@ -74,9 +72,9 @@ class BarChart(QWidget):
         plot = self._plot()
         top = nice_max(max((n for _, n in self.data), default=0))
 
-        p.setPen(QPen(AXIS, 1))
+        p.setPen(QPen(QColor(C.axis), 1))
         p.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()))
-        p.setPen(TEXT_MUTED)
+        p.setPen(QColor(C.chart_text))
         font = p.font()
         font.setPointSizeF(font.pointSizeF() * 0.85)
         p.setFont(font)
@@ -98,7 +96,7 @@ class BarChart(QWidget):
             path.quadTo(x + w, y, x + w, y + r)
             path.lineTo(x + w, plot.bottom())
             path.closeSubpath()
-            p.fillPath(path, SERIES_HOVER if i == self.hover else SERIES)
+            p.fillPath(path, QColor(C.series_hover if i == self.hover else C.series))
 
         # A few date labels: first, middle, last.
         if self.data:
@@ -161,7 +159,7 @@ class WeekBars(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         base = self.PLOT_H + 1
         top = max((n for _, n in self.data), default=0) or 1
-        p.setPen(QPen(AXIS, 1))
+        p.setPen(QPen(QColor(C.axis), 1))
         p.drawLine(QPointF(0, base + 0.5), QPointF(self.width(), base + 0.5))
         font = p.font()
         font.setPointSizeF(font.pointSizeF() * 0.8)
@@ -179,10 +177,10 @@ class WeekBars(QWidget):
                 path.quadTo(x + self.BAR, y, x + self.BAR, y + r)
                 path.lineTo(x + self.BAR, base)
                 path.closeSubpath()
-                p.fillPath(path, SERIES_HOVER if i == self.hover else SERIES)
+                p.fillPath(path, QColor(C.series_hover if i == self.hover else C.series))
             font.setBold(i == len(self.data) - 1)          # today
             p.setFont(font)
-            p.setPen(TEXT_MUTED)
+            p.setPen(QColor(C.chart_text))
             p.drawText(QRectF(i * self.STEP, base + 3, self.STEP, self.LABEL_H), Qt.AlignHCenter,
                        day.strftime("%a")[0])
         p.end()

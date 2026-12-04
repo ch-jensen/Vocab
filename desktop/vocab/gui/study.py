@@ -15,7 +15,8 @@ from ..session import Outcome, StudyItem, StudySession, expected_gloss
 from ..store import Store
 from .counts import CountsBar
 from .gloss_dialog import GlossDialog
-from .common import (ACCENT, BAD, GOOD, GREEK_LABELS, MUTED, POS_LABELS, TENSE_LABELS,
+from .theme import C
+from .common import (GREEK_LABELS, POS_LABELS, TENSE_LABELS,
                      hebrew_font, text_font,
                      interval_text, stem_label)
 
@@ -27,7 +28,7 @@ def clause_html(item: StudyItem) -> str:
     for w in item.clause:
         form = html.escape(w.form)
         if w.node == item.node:
-            form = f'<span style="color:{ACCENT}; font-weight:bold;">{form}</span>'
+            form = f'<span style="color:{C.accent}; font-weight:bold;">{form}</span>'
         parts.append(form + html.escape(w.trailer))
     direction = "rtl" if item.rtl else "ltr"
     return f'<div dir="{direction}" align="center">{"".join(parts)}</div>'
@@ -213,7 +214,7 @@ class StudyPage(QWidget):
         self.clause.setFont(text_font(item.language, 30 if item.rtl else 26))
         self.lexeme_hint.setFont(text_font(item.language, 18))
         self.clause.setText(clause_html(item))
-        new = f' · <span style="color:{GOOD}">new word</span>' if item.is_new else ""
+        new = f' · <span style="color:{C.good}">new word</span>' if item.is_new else ""
         self.reference.setTextFormat(Qt.RichText)
         self.reference.setText(html.escape(item.reference) + new)
         self.lexeme_hint.setText(item.voc_lex_utf8)
@@ -243,7 +244,7 @@ class StudyPage(QWidget):
         self.done_text.setText(
             f"{words} in learning will be due again later today, the first in "
             f"{interval_text(due)} (at {due.astimezone().strftime('%H:%M')}).<br>"
-            f'<span style="color:{MUTED}">You can come back then, or wait here.</span>')
+            f'<span style="color:{C.muted}">You can come back then, or wait here.</span>')
         self.continue_btn.setText("Continue")
         self.continue_btn.setEnabled(False)
         self.continue_btn.show()
@@ -268,12 +269,12 @@ class StudyPage(QWidget):
         gloss = html.escape(self.item.gloss or "(no gloss)")
         if r.correct:
             extra = " (small typo)" if r.typo else ""
-            self.feedback.setText(f'<span style="color:{GOOD}; font-size:18pt;">✓ Correct{extra}</span>'
+            self.feedback.setText(f'<span style="color:{C.good}; font-size:18pt;">✓ Correct{extra}</span>'
                                   f'<br><span style="font-size:16pt;">{gloss}</span>')
         else:
             given = html.escape(self.answer.text().strip())
-            yours = f'<br><span style="color:{MUTED}">You wrote: {given}</span>' if given else ""
-            self.feedback.setText(f'<span style="color:{BAD}; font-size:18pt;">✗ {gloss}</span>{yours}')
+            yours = f'<br><span style="color:{C.muted}">You wrote: {given}</span>' if given else ""
+            self.feedback.setText(f'<span style="color:{C.bad}; font-size:18pt;">✗ {gloss}</span>{yours}')
         self._after_answer(outcome)
 
     def reveal(self) -> None:
@@ -312,13 +313,13 @@ class StudyPage(QWidget):
             parts = [GREEK_LABELS.get(v, v) for v in (item.tense, item.voice, item.mood, item.noun_case)
                      if v and v != "NA"]
             if parts:
-                lines.append(f'<span style="color:{MUTED}">this form: {" ".join(parts)}</span>')
+                lines.append(f'<span style="color:{C.muted}">this form: {" ".join(parts)}</span>')
         elif item.stem != "NA":
             form = f"this form: {stem_label(item.stem)} {TENSE_LABELS.get(item.tense, item.tense)}"
             stems = ", ".join(f"{stem_label(s)} {n}" for s, n in self.store.stem_counts(item.key.lex_id))
-            lines.append(f'<span style="color:{MUTED}">{form} · stems: {stems}</span>')
+            lines.append(f'<span style="color:{C.muted}">{form} · stems: {stems}</span>')
         if outcome is not None:
-            lines.append(f'<span style="color:{MUTED}">{RATING_LABELS[outcome.rating]} → '
+            lines.append(f'<span style="color:{C.muted}">{RATING_LABELS[outcome.rating]} → '
                          f'next time in {interval_text(outcome.due)}</span>')
         lines.append(f'<a href="edit-gloss">Edit gloss ({html.escape(self.session.cfg.gloss_language)})…</a>')
         self.facts.setText("<br>".join(lines))
@@ -338,7 +339,7 @@ class StudyPage(QWidget):
         item.expected = split_glosses(item.gloss)
         if self.controls.currentIndex() == 3:       # typed answer already graded
             self.feedback.setText(f'<span style="font-size:16pt;">{html.escape(item.gloss)}</span>'
-                                  f'<br><span style="color:{MUTED}">Gloss updated.</span>')
+                                  f'<br><span style="color:{C.muted}">Gloss updated.</span>')
         else:
             self.feedback.setText(f'<span style="font-size:18pt;">{html.escape(item.gloss)}</span>')
         self._show_facts(self._outcome)

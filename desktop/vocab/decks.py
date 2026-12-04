@@ -47,9 +47,18 @@ class CardKey(NamedTuple):
 
 @dataclass
 class Passage:
+    """A book, or part of it: chapter_from:verse_from to chapter_to:verse_to.
+    Open ends mean the whole book or whole chapters ('Genesis', 'Genesis 1-11',
+    'Genesis 2:4-3:24')."""
     book: str                       # BHSA book name, e.g. 'Genesis', 'Jona'
     chapter_from: int | None = None
     chapter_to: int | None = None
+    verse_from: int | None = None   # in chapter_from; None = from its first verse
+    verse_to: int | None = None     # in chapter_to; None = to its last verse
+
+
+# A range within a book: (chapter, verse or None, chapter, verse or None).
+Range = tuple[int, "int | None", int, "int | None"]
 
 
 def parse_chapters(text: str, last: int) -> list[tuple[int, int]]:
@@ -97,11 +106,91 @@ def format_chapters(ranges: list[tuple[int, int]], last: int) -> str:
     return "; ".join(str(a) if a == b else f"{a}–{b}" for a, b in ranges)
 
 
-def passages_by_book(passages: list[Passage] | None) -> dict[str, list[tuple[int, int]]]:
-    """Group passages by book, keeping open ends as None (= first/last chapter)."""
-    out: dict[str, list[tuple[int, int]]] = {}
+def parse_passages(text: str, verses: dict[int, int]) -> list[Range]:
+    """Chapters and verses of one book, e.g. '1-3; 11; 45:1-10; 2:4-3:24'.
+
+    `verses` gives the number of verses of each chapter. Each part is a chapter
+    (11), a range of chapters (1-3), a verse (11:5), verses in a chapter
+    (45:1-10) or a range across chapters (2:4-3:24). Parts are separated by
+    semicolons (commas also work); a book name at the start is ignored. Ranges
+    are sorted and merged; a range that starts at verse 1 or ends at a chapter's
+    last verse is written without that verse. Empty text means the whole book.
+    Raises ValueError with a readable message.
+    """
+    last = max(verses) if verses else 1
+    text = re.sub(r"^\s*\d?\s*[^\W\d_][^\d;,]*?\s+(?=\d)", "", text).strip()
+    if not text:
+        return [(1, None, last, None)]
+    spans = []
+    for part in re.split(r"[,;]", text):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d+)(?:\s*[:.]\s*(\d+))?\s*(?:[-–—]\s*(\d+)(?:\s*[:.]\s*(\d+))?)?", part)
+        if not m:
+            raise ValueError(f"“{part}” is not a chapter, a verse or a range "
+                             "(write e.g. 1-3; 11; 45:1-10; 2:4-3:24)")
+        c1, v1, x, v2 = (int(g) if g else None for g in m.groups())
+        if x is None:                              # 11 or 11:5
+            c2, v2 = c1, v1
+        elif v1 is not None and v2 is None:        # 45:1-10: verses in chapter 45
+            c2, v2 = c1, x
+        else:                                      # 1-3, 2:4-3:24 or 1-3:5
+            c2 = x
+        for c in (c1, c2):
+            if c not in verses:
+                raise ValueError(f"“{part}”: the book has chapters 1–{last}")
+        for c, v in ((c1, v1), (c2, v2)):
+            if v is not None and not 1 <= v <= verses[c]:
+                raise ValueError(f"“{part}”: chapter {c} has verses 1–{verses[c]}")
+        start, end = (c1, v1 or 1), (c2, v2 or verses[c2])
+        if start > end:
+            start, end = (c2, v2 or 1), (c1, v1 or verses[c1])
+        spans.append((start, end))
+    if not spans:
+        return [(1, None, last, None)]
+
+    def after(pos):                                # the verse after a position
+        c, v = pos
+        return (c, v + 1) if v < verses[c] else (c + 1, 1)
+
+    spans.sort()
+    merged = [spans[0]]
+    for start, end in spans[1:]:
+        if start <= after(merged[-1][1]):
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return [(c1, None if v1 == 1 else v1, c2, None if v2 == verses[c2] else v2)
+            for (c1, v1), (c2, v2) in merged]
+
+
+def format_passages(ranges: list[Range], verses: dict[int, int]) -> str:
+    """The text form of `parse_passages`: '1–3; 11; 45:1–10; 2:4–3:24'; the whole
+    book -> ''."""
+    last = max(verses) if verses else 1
+    if not ranges or ranges == [(1, None, last, None)]:
+        return ""
+    parts = []
+    for c1, v1, c2, v2 in ranges:
+        if v1 is None and v2 is None:
+            parts.append(str(c1) if c1 == c2 else f"{c1}–{c2}")
+            continue
+        a = f"{c1}:{v1 or 1}"
+        end = v2 or verses.get(c2, 1)
+        if c1 == c2:
+            parts.append(a if (v1 or 1) == end else f"{a}–{end}")
+        else:
+            parts.append(f"{a}–{c2}:{end}")
+    return "; ".join(parts)
+
+
+def passages_by_book(passages: list[Passage] | None) -> dict[str, list[Range]]:
+    """Group passages by book, keeping open ends as None (= first/last chapter or verse)."""
+    out: dict[str, list[Range]] = {}
     for p in passages or []:
-        out.setdefault(p.book, []).append((p.chapter_from or 1, p.chapter_to or 999))
+        out.setdefault(p.book, []).append(
+            (p.chapter_from or 1, p.verse_from, p.chapter_to or 999, p.verse_to))
     return out
 
 
@@ -130,7 +219,14 @@ class DeckConfig:
     show_lexeme: bool = False             # show the dictionary form with the question
 
     def to_json(self) -> str:
-        return json.dumps(asdict(self), ensure_ascii=False)
+        data = asdict(self)
+        # Verses only when used, so decks with whole chapters stay readable by
+        # versions of Vocab from before verses (they don't know these fields).
+        for p in data["passages"] or []:
+            for key in ("verse_from", "verse_to"):
+                if p[key] is None:
+                    del p[key]
+        return json.dumps(data, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, text: str) -> "DeckConfig":
@@ -240,13 +336,17 @@ def _cached(con: sqlite3.Connection, key: tuple, compute):
 
 def passage_nodes(con: sqlite3.Connection, p: Passage) -> tuple[int, int] | None:
     """First and last word node of a passage (None if it has no words)."""
-    key = ("passage", p.book, p.chapter_from or 1, p.chapter_to or 999)
+    c1, c2 = p.chapter_from or 1, p.chapter_to or 999
+    v1, v2 = p.verse_from or 0, p.verse_to or 999
+    key = ("passage", p.book, c1, v1, c2, v2)
 
     def compute():
         row = con.execute(
             "SELECT MIN(w.node), MAX(w.node) FROM bhsa.verses v "
             "JOIN bhsa.words w ON w.verse_id = v.verse_id "
-            "WHERE v.book = ? AND v.chapter BETWEEN ? AND ?", key[1:]).fetchone()
+            "WHERE v.book = ? AND v.chapter BETWEEN ? AND ? "
+            "AND (v.chapter > ? OR v.verse >= ?) AND (v.chapter < ? OR v.verse <= ?)",
+            (p.book, c1, c2, c1, v1, c2, v2)).fetchone()
         return (row[0], row[1]) if row[0] is not None else None
     return _cached(con, key, compute)
 
@@ -281,7 +381,8 @@ def _selection_key(cfg: DeckConfig) -> tuple:
             tuple(cfg.tenses) if cfg.tenses is not None else None,
             tuple(cfg.voices) if cfg.voices is not None else None,
             tuple(cfg.moods) if cfg.moods is not None else None, cfg.suffix,
-            tuple((p.book, p.chapter_from, p.chapter_to) for p in cfg.passages or ()),
+            tuple((p.book, p.chapter_from, p.chapter_to, p.verse_from, p.verse_to)
+                  for p in cfg.passages or ()),
             tuple(cfg.include_lex), tuple(cfg.exclude_lex), cfg.split_stems)
 
 

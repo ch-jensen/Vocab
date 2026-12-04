@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from ..session import Counts
-from .common import BAD, GOOD
+from .theme import C
 
 NEW_TIP = ("<b>New</b>: words you haven't seen yet. The number is how many you will still "
            "get today (at most the deck's daily limit).")
@@ -30,7 +30,7 @@ class CountsBar(QWidget):
         self.new = QLabel()
         self.learning = QLabel()
         self.due = QLabel()
-        for label, tip, colour in ((self.new, NEW_TIP, GOOD), (self.learning, LEARNING_TIP, BAD),
+        for label, tip, colour in ((self.new, NEW_TIP, C.good), (self.learning, LEARNING_TIP, C.bad),
                                    (self.due, DUE_TIP, None)):
             label.setToolTip(tip)
             label.setCursor(Qt.WhatsThisCursor)
