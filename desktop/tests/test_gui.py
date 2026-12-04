@@ -615,3 +615,30 @@ def test_interval_text_in_study_days():
     assert interval_text(datetime(2027, 1, 15, 4, 0, tzinfo=utc), now, utc) == "1.5 months"
     assert interval_text(datetime(2027, 12, 1, 4, 0, tzinfo=utc), now, utc) == "1 year"
     assert interval_text(datetime(2028, 6, 1, 4, 0, tzinfo=utc), now, utc) == "1.5 years"
+
+
+def test_deck_editor_verses(app, store):
+    from vocab.decks import Passage
+    from vocab.gui.deck_editor import DeckEditor
+    dlg = DeckEditor(store, None)
+    dlg.custom_radio.setChecked(True)
+    dlg.name.setText("Eden and Abram")
+    dlg.books.set_all(False)
+    dlg.books.set_book("Genesis", "2:4-3:24; 12:1-9")
+    dlg.books.set_book("Jona", "1:1-16")
+    cfg = dlg.config()
+    assert cfg.passages == [Passage("Genesis", 2, 3, 4, None), Passage("Genesis", 12, 12, None, 9),
+                            Passage("Jona", 1, 1)]                    # 1:16 is the last verse
+    dlg.save()
+    again = DeckEditor(store, decks.get_deck(store, "Eden and Abram"))
+    texts = {again.books._books[r][0]: again.books.edits[r].text()
+             for r in range(len(again.books.edits))
+             if again.books.table.item(r, 0).checkState() == Qt.Checked}
+    assert texts == {"Genesis": "2:4–3:24; 12:1–9", "Jona": "1"}   # all of chapter 1
+    assert again.config() == cfg
+    bad = DeckEditor(store, None)
+    bad.custom_radio.setChecked(True)
+    bad.books.set_all(False)
+    bad.books.set_book("Jona", "1:20")                # Jonah 1 has 16 verses
+    with pytest.raises(ValueError, match="verses 1–16"):
+        bad.config()

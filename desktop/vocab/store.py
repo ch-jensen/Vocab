@@ -235,6 +235,11 @@ class Store:
             f"SELECT book, book_en, MAX(chapter) FROM bhsa.verses {where} "
             "GROUP BY book_order ORDER BY book_order", params)]
 
+    def verse_counts(self, book: str) -> dict[int, int]:
+        """Chapter -> number of verses, for a book."""
+        return {r[0]: r[1] for r in self.con.execute(
+            "SELECT chapter, MAX(verse) FROM bhsa.verses WHERE book = ? GROUP BY chapter", (book,))}
+
     def corpus_values(self, corpus: str, column: str) -> list[tuple[str, int]]:
         """Values of a word column (tense, voice, mood) for verbs in a corpus, most common first."""
         assert column in ("tense", "voice", "mood")

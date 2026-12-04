@@ -156,11 +156,17 @@ Azure Trusted Signing; it can be added to the workflow later.
 
 # Later additions
 
-**Chapters per book.** In the deck editor's *Forms* tab, every book has its own chapter field:
-`1-3; 11; 45-48` (ranges and single chapters separated by semicolons), or empty for the whole book. A book name at the start (`Genesis 1-3`) is ignored. Typing chapters ticks the book; invalid input is
-marked in red and explained. A deck can combine passages from several books
-(`DeckConfig.passages` holds one `Passage` per chapter range; `parse_chapters` and
-`format_chapters` in `decks.py` convert to and from the text form).
+**Chapters and verses per book.** In the deck editor's *Forms* tab, every book has its own field:
+chapters (`1-3; 11`), verses (`45:1-10`, `11:5`) or a range across chapters (`2:4-3:24`),
+separated by semicolons, or empty for the whole book. A book name at the start (`Genesis 1-3`) is
+ignored, and `12.1-3` works as `12:1-3`. Parts are sorted and merged; a range from verse 1 or to a
+chapter's last verse is kept as whole chapters. Typing ticks the book; invalid input (a chapter
+or verse the book doesn't have) is marked in red and explained. A deck can combine passages from
+several books. `DeckConfig.passages` holds one `Passage` per range (book, chapters, and
+`verse_from`/`verse_to` when it starts or ends inside a chapter); `parse_passages` and
+`format_passages` in `decks.py` convert to and from the text form, and `passage_nodes` turns a
+passage into a range of word nodes. The verse fields are saved only when used, so decks with
+whole chapters stay readable by versions of Vocab from before verses.
 
 **Exporting and importing decks** (`deckfile.py`). *Export…* in a deck card's ⋯ menu and *Import deck…* on the
 front page (both also in the File menu) save and load a deck as a `.vocabdeck` file: JSON with the deck's settings, the BHSA

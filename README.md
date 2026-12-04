@@ -98,7 +98,8 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
   1904), each shown in its own direction and font. Greek decks can select by tense, voice and mood.
 * **Decks.** Predefined plans for Hebrew, Aramaic and New Testament Greek, ordered by frequency, or your own selection
   by part of speech, frequency rank, verbal stem, tense, pronominal suffix, and books with their own
-  chapters (for example Genesis 1–11 and 37–50 together with Jonah, or the verbs in the piel).
+  chapters and verses (for example Genesis 1–11 and 37–50 together with Jonah, Genesis 2:4–3:24,
+  Exodus 20:1–17, or the verbs in the piel).
   Optionally, each verbal stem can be learned as a separate word. Progress is shared between decks.
 * **Sharing decks.** Export a deck to a `.vocabdeck` file and import it on another computer, or give
   it to your students (double-clicking the file imports it). The file contains the deck's settings

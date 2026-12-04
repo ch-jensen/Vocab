@@ -573,3 +573,53 @@ def test_language_label(store):
     assert label(languages=["Aramaic"]) == "Aramaic"
     assert label(corpus="n1904", plan_id="greek-frequency", languages=["Greek"]) == "Greek"
     assert label(corpus="n1904", languages=["Greek"]) == "Greek"
+
+
+def test_parse_and_format_passages_with_verses():
+    from vocab.decks import format_passages, parse_passages
+    verses = {1: 31, 2: 25, 3: 24, 11: 32, 12: 20, 45: 28, 50: 26}   # some chapters of Genesis
+    verses.update({c: 30 for c in range(1, 51) if c not in verses})
+    assert parse_passages("", verses) == [(1, None, 50, None)]
+    assert parse_passages("1-3; 11", verses) == [(1, None, 3, None), (11, None, 11, None)]
+    assert parse_passages("45:1-10", verses) == [(45, None, 45, 10)]
+    assert parse_passages("2:4-3:24", verses) == [(2, 4, 3, None)]      # 3:24 is the last verse
+    assert parse_passages("11:5", verses) == [(11, 5, 11, 5)]
+    assert parse_passages("1:1-3:24", verses) == [(1, None, 3, None)]   # whole chapters
+    assert parse_passages("3; 2:4-25", verses) == [(2, 4, 3, None)]     # sorted and merged
+    assert parse_passages("12:1-3; 12:4-9", verses) == [(12, None, 12, 9)]   # adjacent
+    assert parse_passages("Gen 12:1-3", verses) == [(12, None, 12, 3)]
+    assert parse_passages("12.1-3", verses) == [(12, None, 12, 3)]       # 12.1 as in some styles
+    for bad, message in (("51", "chapters 1–50"), ("2:26", "verses 1–25"), ("x", "not a chapter"),
+                         ("3:0", "verses 1–24")):
+        with pytest.raises(ValueError, match=message):
+            parse_passages(bad, verses)
+    for text in ("1–3; 11", "45:1–10", "2:4–3:24", "11:5", "12:1–3; 45:5–50:10"):
+        assert format_passages(parse_passages(text, verses), verses) == text
+    assert format_passages([(1, None, 50, None)], verses) == ""
+
+
+def test_passages_with_verses_select_words(store):
+    from vocab.decks import passage_nodes
+    q = ("SELECT v.chapter, v.verse FROM bhsa.words w JOIN bhsa.verses v "
+         "ON v.verse_id = w.verse_id WHERE w.node = ?")
+    first, last = passage_nodes(store.con, Passage("Genesis", 2, 3, 4, None))
+    assert tuple(store.con.execute(q, (first,)).fetchone()) == (2, 4)
+    assert tuple(store.con.execute(q, (last,)).fetchone()) == (3, 24)
+    one_verse = decks.deck_cards(store.con, DeckConfig(passages=[Passage("Genesis", 1, 1, 1, 1)]))
+    chapters = decks.deck_cards(store.con, DeckConfig(passages=[Passage("Genesis", 1, 3)]))
+    part = decks.deck_cards(store.con, DeckConfig(passages=[Passage("Genesis", 2, 3, 4)]))
+    assert 0 < len(one_verse) < len(part) < len(chapters)
+    greek = decks.deck_cards(store.con, DeckConfig(corpus="n1904", languages=["Greek"],
+                                                   passages=[Passage("Mark", 1, 1, None, 15)]))
+    assert greek
+
+
+def test_verses_saved_only_when_used():
+    import json
+    chapters = DeckConfig(passages=[Passage("Genesis", 1, 11)])
+    assert "verse_from" not in chapters.to_json()                # readable by older versions
+    verses = DeckConfig(passages=[Passage("Genesis", 2, 3, 4)])
+    data = json.loads(verses.to_json())
+    assert data["passages"][0]["verse_from"] == 4 and "verse_to" not in data["passages"][0]
+    assert DeckConfig.from_json(verses.to_json()) == verses
+    assert DeckConfig.from_json(chapters.to_json()) == chapters
