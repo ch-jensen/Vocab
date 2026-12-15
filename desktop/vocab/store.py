@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
 USER_SCHEMA_VERSION = 1
-BHSA_SCHEMA_VERSION = "2"     # corpora database (build_db.py); "bhsa" is its schema name
+BHSA_SCHEMA_VERSION = "3"     # corpora database (build_db.py); "bhsa" is its schema name
 
 # In a PyInstaller build, bundled data files live under sys._MEIPASS.
 APP_ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
@@ -208,6 +208,18 @@ class Store:
         return self.con.execute(
             "SELECT node, form_utf8, trailer_utf8, qere_utf8 FROM bhsa.words "
             "WHERE clause_id = ? ORDER BY node", (clause_id,)).fetchall()
+
+    def translation(self, word: sqlite3.Row) -> tuple[str, list[tuple[int, int]]] | None:
+        """English for the clause (Hebrew) or verse (Greek) of a word, and the parts of it
+        (start, end) that render the word itself; none if it has no counterpart."""
+        unit = word["clause_id"] if word["ctx_from"] is None else word["verse_id"]
+        row = self.con.execute("SELECT text FROM bhsa.translations WHERE unit_id = ?", (unit,)).fetchone()
+        if row is None:
+            return None
+        link = self.con.execute("SELECT spans FROM bhsa.translation_links WHERE node = ?",
+                                (word["node"],)).fetchone()
+        spans = [tuple(map(int, part.split("-"))) for part in link[0].split(",")] if link else []
+        return row[0], spans
 
     def reference(self, verse_id: int) -> str:
         r = self.con.execute("SELECT book_en, chapter, verse FROM bhsa.verses WHERE verse_id = ?",

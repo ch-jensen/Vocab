@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox,
+import time
+from datetime import datetime, timedelta, timezone
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox,
                                QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout,
                                QWidget)
 
 from .. import deckfile, decks, stats
 from ..session import StudySession
-from ..store import Store
+from ..store import Store, day_start, parse_ts, ts
 from .theme import C
 from .counts import DUE_TIP, LEARNING_TIP, NEW_TIP, learning_text
 from .deck_editor import DeckEditor
@@ -245,6 +248,13 @@ class DeckCard(QFrame):
         if self.has_work:
             self.study.emit(self.deck)
 
+# The front page refreshes itself when its counts change: when a word in learning
+# comes back, and when a new study day starts. It also checks at least this often,
+# in case the computer slept through a planned refresh.
+MAX_WAIT_S = 15 * 60
+BUSY_RETRY_S = 30            # a menu or dialog is open: try again a little later
+
+
 class HomePage(QWidget):
     study_requested = Signal(object)   # Deck
     stats_requested = Signal()
@@ -252,6 +262,12 @@ class HomePage(QWidget):
     def __init__(self, store: Store, parent=None):
         super().__init__(parent)
         self.store = store
+        self.refreshed_at = 0.0        # time.monotonic() of the last refresh
+        self.timer = QTimer(self, singleShot=True)
+        self.timer.timeout.connect(self.auto_refresh)
+        app = QApplication.instance()
+        if app is not None:
+            app.applicationStateChanged.connect(self._app_state_changed)
 
         title = QLabel("Decks")
         title.setObjectName("title")
@@ -331,6 +347,35 @@ class HomePage(QWidget):
         self.overview = ProgressBarStrip(self.store, self.stats_requested.emit)
         self.overview_box.addWidget(self.overview)
         self._update_buttons()
+        self.refreshed_at = time.monotonic()
+        self.timer.start(self.next_change_ms())
+
+    def next_change_ms(self, now: datetime | None = None) -> int:
+        """Milliseconds until the counts may change: the next word in learning
+        comes back, or the next study day starts (at most MAX_WAIT_S)."""
+        now = now or datetime.now(timezone.utc)
+        moments = [day_start(now) + timedelta(days=1)]
+        row = self.store.con.execute(
+            "SELECT MIN(due) FROM cards WHERE state IN (1, 3) AND due > ?", (ts(now),)).fetchone()
+        if row and row[0]:
+            moments.append(parse_ts(row[0]))
+        seconds = (min(moments) - now).total_seconds() + 1      # just after, not just before
+        return int(min(max(seconds, 1), MAX_WAIT_S) * 1000)
+
+    def auto_refresh(self) -> None:
+        """Refresh if the page is in view; not while a menu or dialog is open."""
+        if not self.isVisible():
+            return                      # the window refreshes the page when it is shown
+        app = QApplication.instance()
+        if app.activePopupWidget() is not None or app.activeModalWidget() is not None:
+            self.timer.start(BUSY_RETRY_S * 1000)
+            return
+        self.refresh()
+
+    def _app_state_changed(self, state) -> None:
+        # Back to Vocab (e.g. after the computer slept): bring the counts up to date.
+        if state == Qt.ApplicationActive and time.monotonic() - self.refreshed_at > 60:
+            self.auto_refresh()
 
     def selected_deck(self) -> decks.Deck | None:
         if self._selected is not None and self._selected < len(self.cards):

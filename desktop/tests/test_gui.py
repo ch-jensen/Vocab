@@ -8,7 +8,7 @@ pytest.importorskip("PySide6.QtWidgets")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt                              # noqa: E402
-from PySide6.QtWidgets import QApplication                 # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel              # noqa: E402
 
 from vocab import decks                                    # noqa: E402
 from vocab.decks import DeckConfig, Passage                # noqa: E402
@@ -649,3 +649,191 @@ def test_deck_editor_verses(app, store):
     bad.books.set_book("Jona", "1:20")                # Jonah 1 has 16 verses
     with pytest.raises(ValueError, match="verses 1–16"):
         bad.config()
+
+
+def test_home_refreshes_itself(app, store):
+    from datetime import UTC, datetime, timedelta
+    from fsrs import Rating
+    from vocab.gui.app import MainWindow
+    from vocab.store import ts
+    deck = decks.create_deck(store, "Auto", DeckConfig(plan_id="hebrew-frequency",
+                                                       answer_mode="self", new_per_day=3))
+    win = MainWindow(store)
+    win.start_study(deck)
+    win.study._enter()
+    win.study.rate(Rating.Again)                    # wrong: returns in 1 minute
+    win.show_home()
+    win.show()
+    home = win.home
+    assert home.cards[0].figures["learning"].text() == "0 (+1)"
+    assert home.timer.isActive() and 30_000 < home.timer.remainingTime() <= 61_000
+    # The minute passes: the word is due, and the page shows it without being told.
+    store.con.execute("UPDATE cards SET due = ? WHERE state IN (1, 3)",
+                      (ts(datetime.now(UTC) - timedelta(seconds=1)),))
+    home.auto_refresh()
+    assert home.cards[0].figures["learning"].text() == "1"
+    # Nothing in learning later today: wait for the next study day, at most 15 minutes.
+    assert home.next_change_ms() <= 15 * 60 * 1000
+    win.close()
+
+
+def test_study_ahead_from_finished_screen(app, store):
+    from fsrs import Rating
+    from vocab.gui.app import MainWindow
+    deck = decks.create_deck(store, "Ahead", DeckConfig(plan_id="hebrew-frequency",
+                                                        answer_mode="self", new_per_day=1))
+    win = MainWindow(store)
+    win.start_study(deck)
+    page = win.study
+    first = page.item.key
+    page._enter()
+    page.rate(Rating.Again)                         # back in 1 minute
+    page.next_card()
+    assert page.item is None                        # finished for now
+    assert not page.ahead_link.isHidden() and "Study it now" in page.ahead_link.text()
+    page.ahead_link.linkActivated.emit("ahead")
+    assert page.item is not None and page.item.key == first
+    assert page.done.isHidden()
+    win.close()
+
+
+def test_congratulations_has_no_study_ahead(app, store):
+    from fsrs import Rating
+    from vocab.gui.app import MainWindow
+    deck = decks.create_deck(store, "Done", DeckConfig(plan_id="hebrew-frequency",
+                                                       answer_mode="self", new_per_day=1))
+    win = MainWindow(store)
+    win.start_study(deck)
+    win.study._enter()
+    win.study.rate(Rating.Easy)                     # learned: not back today
+    win.study.next_card()
+    assert win.study.done_title.text() == "Congratulations!"
+    assert win.study.ahead_link.isHidden()
+    win.close()
+
+
+
+def test_gloss_dialog_verb_without_general(app, store):
+    from vocab.gui.gloss_dialog import GlossDialog
+
+    def own():
+        return {r[0]: r[1] for r in store.con.execute("SELECT stem, gloss FROM user_glosses")}
+
+    dlg = GlossDialog(store, "hbo:ZR<[", "Danish")       # glosses for qal, pual, hif only
+    general, qal, nif = (dlg.fields[s] for s in ("default", "qal", "nif"))
+    assert general.text() == "så" and not dlg.resets["default"].isEnabled()     # from qal
+    assert nif.text() == "" and nif.placeholderText() == "same as General: så"
+    dlg.save()
+    assert own() == {}                                   # nothing of the user's own
+
+    qal.setText("så, udså")                              # General follows the stem it comes from
+    assert general.text() == "så, udså"
+    dlg.save()
+    assert own() == {"qal": "så, udså"}
+
+    dlg = GlossDialog(store, "hbo:ZR<[", "Danish")
+    general, qal, nif = (dlg.fields[s] for s in ("default", "qal", "nif"))
+    general.setText("sprede frø")                        # the user's own General stays put
+    qal.setText("så")
+    assert general.text() == "sprede frø"
+    assert nif.placeholderText() == "same as General: sprede frø"
+    dlg.save()
+    assert own() == {"default": "sprede frø"}
+    dlg = GlossDialog(store, "hbo:ZR<[", "Danish")
+    dlg.resets["default"].click()
+    assert dlg.fields["default"].text() == "så"
+    dlg.save()
+    assert own() == {}
+
+
+def test_deck_editor_general_gloss(app, store):
+    from vocab.gui.deck_editor import DeckEditor
+    from vocab.gui.gloss_dialog import GlossDialog
+    assert not DeckEditor(store, None).general.isChecked()              # off by default
+    deck = decks.create_deck(store, "General", DeckConfig(pos=["verb"], general_gloss=True))
+    dlg = DeckEditor(store, deck)
+    assert dlg.general.isChecked() and dlg.config().general_gloss
+    dlg.split.setChecked(True)                                    # the two exclude each other
+    assert not dlg.general.isEnabled()
+    assert dlg.config().split_stems and not dlg.config().general_gloss
+    dlg.split.setChecked(False)
+    assert dlg.general.isEnabled()
+    notes = [w.text() for w in GlossDialog(store, "hbo:BW>[", "Danish", general=True).findChildren(QLabel)]
+    assert any("uses the General gloss for all stems" in text for text in notes)
+
+
+def test_translation_is_shown_with_the_answer(app, store):
+    from vocab.gui.app import MainWindow
+    from vocab.gui.deck_editor import DeckEditor
+    from vocab.gui.study import translation_html
+    assert "bold;\">a &amp; b</span> c" in translation_html("a & b c", [(0, 5)])
+    cfg = DeckConfig(plan_id="hebrew-frequency-no-names", answer_mode="self", new_per_day=1,
+                     passages=[Passage("Genesis", 1, 1)])
+    deck = decks.create_deck(store, "T", cfg)
+    win = MainWindow(store)
+    win.start_study(deck)
+    page = win.study
+    assert page.item.translation and page.translation.isHidden()      # not before the answer
+    page._enter()
+    assert not page.translation.isHidden() and "(BSB)" in page.translation.text()
+    win.show()
+    app.processEvents()
+    assert page.reference.y() < page.translation.y() < page.feedback.y() < page.facts.y()
+    assert page.controls.y() >= page.scroll.geometry().bottom()           # the buttons come last
+    assert page.item.voc_lex_utf8 in page.feedback.text() and page.lexeme_hint.isHidden()
+    win.hide()
+    page.next_card()
+    assert page.translation.isHidden()
+    dlg = DeckEditor(store, deck)
+    assert dlg.show_translation.isChecked()                            # on by default
+    dlg.show_translation.setChecked(False)
+    deck.config = dlg.config()
+    assert not deck.config.show_translation
+    decks.update_deck(store, deck)
+    win.start_study(decks.create_deck(store, "U", DeckConfig(
+        pos=["verb"], answer_mode="self", show_translation=False)))
+    page._enter()
+    assert page.translation.isHidden()
+
+
+def test_result_screen_is_short(app, store):
+    from vocab.gui.app import MainWindow
+    win = MainWindow(store)
+    win.start_study(decks.create_deck(store, "R", DeckConfig(pos=["verb"], rank_max=40, new_per_day=3)))
+    page = win.study
+    page.answer.setText("xyz <b>")
+    page._enter()
+    assert "✗ Wrong" in page.feedback.text() and "you wrote: xyz &lt;b&gt;" in page.feedback.text()
+    facts = page.facts.text()
+    assert "stems:" not in facts and facts.count("<br>") == 1         # the word; what happens next
+    assert "in the Hebrew Bible" in facts and "next time in" in facts
+    page.next_card()
+    page._enter()
+    assert "✗ No answer" in page.feedback.text()
+
+
+def test_long_clause_is_not_cut_off(app, store, monkeypatch):
+    from vocab import session
+    from vocab.gui.app import MainWindow
+    clause = store.con.execute("SELECT clause_id FROM bhsa.words WHERE node < 10000000 "
+                               "GROUP BY clause_id ORDER BY COUNT(*) DESC").fetchone()[0]
+    node = store.con.execute("SELECT MIN(node) FROM bhsa.words WHERE clause_id = ?", (clause,)).fetchone()[0]
+    monkeypatch.setattr(session, "choose_occurrence", lambda *a, **k: node)
+    win = MainWindow(store)
+    win.resize(800, 500)
+    win.show()
+    win.start_study(decks.create_deck(store, "L", DeckConfig(plan_id="hebrew-frequency")))
+    page = win.study
+    page._enter()
+    for _ in range(3):
+        app.processEvents()
+    assert page.clause.height() >= page.clause.heightForWidth(page.clause.width())
+    assert page.scroll.verticalScrollBar().maximum() > 0
+    assert not page.feedback.visibleRegion().isEmpty()            # the gloss is in view
+    assert page.feedback.visibleRegion().boundingRect().height() == page.feedback.height()
+    page.next_card()
+    for _ in range(3):
+        app.processEvents()
+    assert page.scroll.verticalScrollBar().value() == 0           # the next question from the top
+    assert page.answer.visibleRegion().boundingRect().height() == page.answer.height()
+    win.close()

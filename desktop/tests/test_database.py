@@ -26,7 +26,7 @@ def one(con, sql, *args):
 
 def test_meta(con):
     meta = dict(con.execute("SELECT key, value FROM meta"))
-    assert meta["schema_version"] == "2"
+    assert meta["schema_version"] == "3"
     assert meta["bhsa_version"] == "2021"
     assert "CC BY-NC" in meta["license"]
     assert '"n1904": "1.0.0"' in meta["corpora"]

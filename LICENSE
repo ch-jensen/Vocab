@@ -19,6 +19,13 @@ Clear Bible (CC BY 4.0, https://github.com/Clear-Bible/macula-greek), and Greek
 glosses from Bible Online Learner by Ezer IT Consulting, used with permission
 (https://github.com/EzerIT/BibleOL).
 
+The English translation is the Berean Standard Bible (public domain,
+https://berean.bible). Its links to the BHSA come from the Open Hebrew Bible
+Project by Eliran Wong (CC BY-NC 4.0,
+https://github.com/eliranwong/OpenHebrewBible), and its links to the Greek text
+from Clear Bible (CC BY 4.0, https://github.com/Clear-Bible/Alignments).
+The links were adapted for Vocab.
+
 Third-party components included in the desktop app keep their own licences:
 
   - Ezra SIL font, (c) SIL International: SIL Open Font License 1.1

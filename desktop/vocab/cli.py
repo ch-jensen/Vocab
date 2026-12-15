@@ -6,7 +6,6 @@
     python -m vocab decks
     python -m vocab study "Frequency"            # type the gloss
     python -m vocab study "Frequency" --self     # show answer, rate 1-4
-    python -m vocab import-scores ..\\English_score.csv
 """
 
 from __future__ import annotations
@@ -20,7 +19,6 @@ from fsrs import Rating
 
 from . import decks as decks_mod
 from .decks import DeckConfig, Passage
-from .migrate import import_score_csv
 from .session import StudySession
 from .store import Store
 
@@ -124,12 +122,6 @@ def cmd_plans(store: Store, args) -> None:
         print(f"{p['plan_id']:28} {p['size']:5} lexemes  {p['name']}")
 
 
-def cmd_import(store: Store, args) -> None:
-    for path in args.files:
-        r = import_score_csv(store, path)
-        print(f"{path}: {r.imported} imported, {r.skipped_existing} already present, {r.unknown} unknown")
-
-
 def main(argv=None) -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
@@ -163,13 +155,10 @@ def main(argv=None) -> None:
     n.add_argument("--max-reviews", type=int, default=200)
     n.add_argument("--retention", type=float, default=0.9)
 
-    i = sub.add_parser("import-scores", help="import *_score.csv files from the notebook version")
-    i.add_argument("files", nargs="+")
-
     args = ap.parse_args(argv)
     with Store(args.user_db, args.bhsa_db) as store:
         {"study": cmd_study, "new-deck": cmd_new_deck, "decks": cmd_decks,
-         "plans": cmd_plans, "import-scores": cmd_import}[args.cmd](store, args)
+         "plans": cmd_plans}[args.cmd](store, args)
 
 
 if __name__ == "__main__":

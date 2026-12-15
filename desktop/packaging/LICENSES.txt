@@ -23,6 +23,14 @@ Greek glosses
   From Bible Online Learner by Ezer IT Consulting (Claus Toendering): https://learner.bible, https://github.com/EzerIT/BibleOL
   Two Danish glosses are corrected in Vocab.
 
+English translation
+  Berean Standard Bible (BSB), public domain: https://berean.bible
+  Links to the BHSA: Open Hebrew Bible Project by Eliran Wong, licensed under
+  CC BY-NC 4.0: https://github.com/eliranwong/OpenHebrewBible
+  Links to the Greek text: Clear Bible (Biblica), licensed under CC BY 4.0:
+  https://github.com/Clear-Bible/Alignments
+  The links were adapted for Vocab.
+
 Ezra SIL font
   Copyright (c) SIL International. Licensed under the SIL Open Font License 1.1:
   https://openfontlicense.org (full text in fonts\EzraSIL-OFL.txt).

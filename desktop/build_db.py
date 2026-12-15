@@ -10,6 +10,9 @@ Corpora:
            MIT; based on MACULA Greek, CC BY 4.0), with glosses from Bible Online
            Learner (Ezer IT Consulting), used with permission
 
+English translation: the Berean Standard Bible, linked to the words of both corpora
+(sources/translation, see make_translation.py).
+
 Usage:
     python build_db.py                       # both corpora, from ~/text-fabric-data
     python build_db.py --no-n1904            # Hebrew Bible only
@@ -21,6 +24,7 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import gzip
 import json
 import os
 import re
@@ -31,7 +35,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 BHSA_FEATURES = (
     "otype lex lex_utf8 voc_lex_utf8 gloss language sp pdp vs vt ps nu gn st "
@@ -138,6 +142,18 @@ CREATE TABLE glosses (
     stem            TEXT NOT NULL,
     gloss           TEXT NOT NULL,
     PRIMARY KEY (lex_id, gloss_language, stem)
+);
+
+-- English translation (Berean Standard Bible) per unit: a clause (Hebrew) or a verse (Greek).
+CREATE TABLE translations (
+    unit_id  INTEGER PRIMARY KEY,     -- clauses.clause_id or verses.verse_id
+    text     TEXT NOT NULL
+);
+
+-- The part of the translation that renders a word: 'start-end[,start-end]' (characters).
+CREATE TABLE translation_links (
+    node     INTEGER PRIMARY KEY,     -- words.node
+    spans    TEXT NOT NULL
 );
 
 -- Predefined study plans: lexemes in the order they are introduced.
@@ -499,6 +515,31 @@ def apply_corrections(con: sqlite3.Connection, path: Path) -> None:
     print(f"gloss corrections: {len(rows)} from {path.name}")
 
 
+def add_translation(con: sqlite3.Connection, path: Path, offset: int, unit_table: str) -> None:
+    """Add a file made by make_translation.py: unit, text, 'node:start-end[,start-end] ...'."""
+    units, links = [], []
+    with gzip.open(path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            unit, text, spans = line.rstrip("\n").split("\t")
+            units.append((int(unit) + offset, text))
+            for link in spans.split():
+                node, _, parts = link.partition(":")
+                links.append((int(node) + offset, parts))
+    con.executemany("INSERT INTO translations VALUES (?,?)", units)
+    con.executemany("INSERT INTO translation_links VALUES (?,?)", links)
+    # The files are keyed to one version of the corpora: refuse data they don't fit.
+    key = "clause_id" if unit_table == "clauses" else "verse_id"
+    lost = con.execute(f"SELECT COUNT(*) FROM translations WHERE unit_id >= ? AND unit_id NOT IN "
+                       f"(SELECT {key} FROM {unit_table})", (offset,)).fetchone()[0]
+    lost += con.execute(f"SELECT COUNT(*) FROM translation_links t LEFT JOIN words w USING (node) "
+                        f"WHERE t.node >= ? AND (w.{key} IS NULL OR w.{key} NOT IN "
+                        f"(SELECT unit_id FROM translations))", (offset,)).fetchone()[0]
+    if lost:
+        sys.exit(f"{path.name} does not fit this version of the corpus ({lost} unknown nodes); "
+                 "run make_translation.py again.")
+    print(f"translation: {len(units)} {unit_table}, {len(links)} words linked, from {path.name}")
+
+
 # --- plans and finishing -------------------------------------------------------------
 
 def build_plans(con: sqlite3.Connection) -> None:
@@ -543,6 +584,8 @@ def main(argv=None) -> None:
     ap.add_argument("--no-n1904", action="store_true", help="leave out the Greek New Testament")
     ap.add_argument("--bibleol", type=Path, default=here / "sources" / "bibleol",
                     help="folder with Bible Online Learner's greek_<lang>.csv gloss files")
+    ap.add_argument("--translation", type=Path, default=here / "sources" / "translation",
+                    help="folder with the files made by make_translation.py")
     ap.add_argument("--corrections", type=Path, default=here / "sources" / "gloss_corrections.csv",
                     help="our corrections to glosses from the sources")
     ap.add_argument("--out", type=Path, default=here / "data" / "bhsa_vocab.sqlite")
@@ -562,6 +605,7 @@ def main(argv=None) -> None:
                    "from tf.app import use; use('ETCBC/bhsa')")
     print(f"BHSA {args.version} loaded ({time.time() - t0:.1f}s)")
     add_bhsa(con, bhsa, args.glosses)
+    add_translation(con, args.translation / "bsb_hebrew.tsv.gz", 0, "clauses")
     corpora = {"bhsa": args.version}
 
     if not args.no_n1904:
@@ -569,6 +613,7 @@ def main(argv=None) -> None:
                         "from tf.app import use; use('CenterBLC/N1904')")
         print(f"N1904 {args.n1904_version} loaded ({time.time() - t0:.1f}s)")
         add_n1904(con, n1904, args.bibleol)
+        add_translation(con, args.translation / "bsb_greek.tsv.gz", N1904_OFFSET, "verses")
         corpora["n1904"] = args.n1904_version
 
     apply_corrections(con, args.corrections)
@@ -581,7 +626,9 @@ def main(argv=None) -> None:
         "source": "BHSA by the ETCBC, https://github.com/ETCBC/bhsa; "
                   "N1904 by CBLC/ETCBC, https://github.com/CenterBLC/N1904",
         "license": "BHSA: CC BY-NC 4.0; N1904: MIT; MACULA Greek: CC BY 4.0; "
-                   "Greek glosses: Bible Online Learner (Ezer IT Consulting), with permission",
+                   "Greek glosses: Bible Online Learner (Ezer IT Consulting), with permission; "
+                   "Berean Standard Bible: public domain, its links to the BHSA: Eliran Wong, "
+                   "CC BY-NC 4.0, its links to the Greek: Clear Bible, CC BY 4.0",
     }
     con.executemany("INSERT INTO meta VALUES (?,?)", meta.items())
     con.executescript(INDEXES)

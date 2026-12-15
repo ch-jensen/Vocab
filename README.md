@@ -100,7 +100,8 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
   by part of speech, frequency rank, verbal stem, tense, pronominal suffix, and books with their own
   chapters and verses (for example Genesis 1–11 and 37–50 together with Jonah, Genesis 2:4–3:24,
   Exodus 20:1–17, or the verbs in the piel).
-  Optionally, each verbal stem can be learned as a separate word. Progress is shared between decks.
+  Optionally, each verbal stem can be learned as a separate word, or one general meaning can be
+  used for all stems of a verb. Progress is shared between decks.
 * **Sharing decks.** Export a deck to a `.vocabdeck` file and import it on another computer, or give
   it to your students (double-clicking the file imports it). The file contains the deck's settings
   and your own glosses for its words, but not your learning progress; on import, the recipient's
@@ -122,9 +123,10 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
 * **Glosses.** Hebrew: English (from the BHSA) and Danish. Greek: Danish, English, Dutch,
   Portuguese, Swahili and (partly) Spanish, from Bible Online Learner. Edit any gloss while
   studying, or import a `[Language]_glosses.csv` file to study with glosses in another language.
+* **English translation.** With the answer you see the clause (Hebrew) or verse (Greek) in the
+  Berean Standard Bible, with the word you are learning highlighted where it has a counterpart.
+  It can be turned off for each deck.
 * **Light and dark mode.** Vocab follows your system's setting, or choose *View → Appearance*.
-* **From the notebook version.** Progress saved by the notebook version (`English_score.csv`,
-  `Danish_score.csv`) can be imported with *File → Import scores*.
 
 Qere/ketiv cases are not asked about. The program runs on Windows 10 and 11 (64-bit) and on
 macOS 11 or newer (Apple Silicon and Intel). The source
@@ -142,6 +144,11 @@ appropriate credit, including to the BHSA:
 > Greek New Testament: Nestle 1904, Text-Fabric edition N1904 by the Center of Biblical Languages
 > and Computing and the ETCBC (MIT), based on MACULA Greek by Clear Bible (CC BY 4.0). Greek
 > glosses: Bible Online Learner, Ezer IT Consulting.
+
+> English translation: Berean Standard Bible (public domain). Links to the BHSA:
+> [Open Hebrew Bible Project](https://github.com/eliranwong/OpenHebrewBible) by Eliran Wong
+> (CC BY-NC 4.0); links to the Greek text: [Clear Bible](https://github.com/Clear-Bible/Alignments)
+> (CC BY 4.0); adapted for Vocab.
 
 > Data: BHSA (Biblia Hebraica Stuttgartensia Amstelodamensis), version 2021, by the Eep Talstra
 > Centre for Bible and Computer (ETCBC), Vrije Universiteit Amsterdam, licensed under CC BY-NC 4.0.
