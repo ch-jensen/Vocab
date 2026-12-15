@@ -666,7 +666,8 @@ def test_home_refreshes_itself(app, store):
     win.show()
     home = win.home
     assert home.cards[0].figures["learning"].text() == "0 (+1)"
-    assert home.timer.isActive() and 30_000 < home.timer.remainingTime() <= 61_000
+    # The interval asked for; remainingTime() may be 5% off, as Qt's coarse timers are.
+    assert home.timer.isActive() and 30_000 < home.timer.interval() <= 61_000
     # The minute passes: the word is due, and the page shows it without being told.
     store.con.execute("UPDATE cards SET due = ? WHERE state IN (1, 3)",
                       (ts(datetime.now(UTC) - timedelta(seconds=1)),))
