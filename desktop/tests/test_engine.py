@@ -8,7 +8,6 @@ from fsrs import Rating, State
 
 from vocab import decks
 from vocab.decks import ALL_STEMS, CardKey, DeckConfig, Passage
-from vocab.migrate import import_score_csv
 from vocab.occurrences import choose_occurrence, strip_accents
 from vocab.session import StudySession, day_start, expected_gloss
 from vocab.store import DEFAULT_BHSA_DB, Store, ts
@@ -137,10 +136,22 @@ def test_choose_occurrence_prefers_unseen_forms():
 
 def test_expected_gloss():
     g = {"default": "go", "hit": "walk about"}
-    assert expected_gloss(g, "hit", "*") == "walk about; go"
-    assert expected_gloss(g, "qal", "*") == "go"
+    assert expected_gloss(g, "hit", "*") == "walk about"     # the stem's own gloss only
+    assert expected_gloss(g, "qal", "*") == "go"             # else General
     assert expected_gloss({"piel": "speak"}, "qal", "*") == "speak"
     assert expected_gloss({}, "qal", "*") == ""
+    # No General gloss (as in Danish_glosses.csv): Qal, not the first stem alphabetically.
+    g = {"hif": "sætte frø", "pual": "blive sået", "qal": "så"}
+    assert expected_gloss(g, "nif", "*") == "så"
+    assert expected_gloss(g, "hif", "*") == "sætte frø"
+    assert expected_gloss({"hif": "lede", "piel": "vandre"}, "nif", "*") == "vandre"
+    # The order for the General meaning: qal > piel > hif > hit > nif > pual > hof.
+    g = {s: s for s in ("hof", "pual", "nif", "hit", "hif", "piel", "qal", "pasq", "peal")}
+    for s in ("qal", "piel", "hif", "hit", "nif", "pual", "hof", "peal", "pasq"):
+        assert expected_gloss(g, "tif", "*") == s
+        del g[s]
+    assert expected_gloss({"pael": "x", "peal": "y"}, "haf", "*") == "y"     # Aramaic
+    assert expected_gloss({"qal": "så"}, "qal", "nif") == "så"           # a card for one stem
 
 
 # --- sessions ----------------------------------------------------------------
@@ -238,25 +249,6 @@ def test_review_limit(store, clock):
 def test_day_start():
     assert day_start(datetime(2026, 3, 2, 10, tzinfo=UTC), UTC) == datetime(2026, 3, 2, 4, tzinfo=UTC)
     assert day_start(datetime(2026, 3, 2, 3, tzinfo=UTC), UTC) == datetime(2026, 3, 1, 4, tzinfo=UTC)
-
-
-# --- migration ---------------------------------------------------------------
-
-def test_import_score_csv(store, tmp_path):
-    node = store.con.execute("SELECT node FROM bhsa.words WHERE lex_id='hbo:>MR[' LIMIT 1").fetchone()[0]
-    now = datetime.now(UTC).timestamp()
-    csv = tmp_path / "English_score.csv"
-    csv.write_text("lex,node,time_score,time_stamp,rep\n"
-                   f">MR[,{node},2.0,{now - 86400},1\n"
-                   f">B/,1,8.0,{now - 86400},3\n"
-                   f"XYZ/,,3.0,{now},1\n", encoding="utf-8")
-    report = import_score_csv(store, csv)
-    assert (report.imported, report.unknown) == (2, 1)
-    cards = {r["lex_id"]: r for r in store.con.execute("SELECT * FROM cards")}
-    assert cards["hbo:>MR["]["state"] == State.Review
-    assert cards["hbo:>MR["]["stability"] > cards["hbo:>B/"]["stability"]   # faster, fewer mistakes
-    assert cards["hbo:>B/"]["difficulty"] > cards["hbo:>MR["]["difficulty"]
-    assert import_score_csv(store, csv).skipped_existing == 2
 
 
 def test_elided_article_is_never_shown(store):
@@ -623,3 +615,51 @@ def test_verses_saved_only_when_used():
     assert data["passages"][0]["verse_from"] == 4 and "verse_to" not in data["passages"][0]
     assert DeckConfig.from_json(verses.to_json()) == verses
     assert DeckConfig.from_json(chapters.to_json()) == chapters
+
+
+def test_general_gloss_for_all_stems(store, clock):
+    g = {"hif": "bringe", "qal": "komme"}
+    assert expected_gloss(g, "hif", "*") == "bringe"
+    assert expected_gloss(g, "hif", "*", general=True) == "komme"
+    assert expected_gloss({**g, "default": "gå"}, "hif", "*", general=True) == "gå"
+    assert expected_gloss(g, "hif", "hif", general=True) == "bringe"     # a card for one stem
+    # In a deck: only hifil forms of BW> ("come"), asked with the stem's or the general meaning.
+    for general, gloss in ((False, "bringe, lade komme"), (True, "komme, ankomme, gå ind")):
+        cfg = DeckConfig(pos=["verb"], stems=["hif"], rank_max=100, gloss_language="Danish",
+                         general_gloss=general)
+        assert DeckConfig.from_json(cfg.to_json()).general_gloss is general
+        item = session(store, cfg, clock, name=f"general {general}")._make_item(
+            CardKey("hbo:BW>[", "*"), None)
+        assert (item.stem, item.gloss) == ("hif", gloss)
+
+
+# --- English translation -----------------------------------------------------
+
+def _english(store, node):
+    text, spans = store.translation(store.word(node))
+    return text, [text[a:b] for a, b in spans]
+
+
+def test_translation_is_linked_to_the_words(store):
+    assert _english(store, 3) == ("In the beginning God created the heavens and the earth.", ["created"])
+    assert _english(store, 5)[1] == []                                # the object marker
+    assert _english(store, 8)[1] == ["and"]                           # w- before it
+    assert _english(store, 6)[1] == ["the"] and _english(store, 7)[1] == ["the heavens"]
+    node = store.con.execute(
+        "SELECT w.node FROM bhsa.words w JOIN bhsa.verses v USING (verse_id) WHERE v.book_en = 'John' "
+        "AND v.chapter = 3 AND v.verse = 16 AND w.lex_id = 'grc:κόσμος'").fetchone()[0]
+    text, parts = _english(store, node)
+    assert text.startswith("For God so loved the world") and "world" in parts[0]
+
+
+def test_translation_spans_are_valid(store):
+    n = 0
+    for text, spans in store.con.execute(
+            "SELECT t.text, l.spans FROM bhsa.translation_links l JOIN bhsa.words w USING (node) "
+            "JOIN bhsa.translations t ON t.unit_id = "
+            "CASE WHEN w.ctx_from IS NULL THEN w.clause_id ELSE w.verse_id END"):
+        for part in spans.split(","):
+            start, end = map(int, part.split("-"))
+            assert 0 <= start < end <= len(text) and text[start:end].strip() == text[start:end]
+        n += 1
+    assert n == store.con.execute("SELECT COUNT(*) FROM bhsa.translation_links").fetchone()[0] > 400_000

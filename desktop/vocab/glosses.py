@@ -17,6 +17,31 @@ STEM_COLUMNS = ["default", "qal", "nif", "piel", "pual", "hit", "hif", "hof", "h
                 "etpa", "nit", "hotp", "tif", "htpa", "poal", "poel", "peal", "peil", "pael",
                 "haf", "afel", "shaf", "htpe", "htpo", "etpe"]
 
+# The General meaning of a verb that has only glosses per stem (as all verbs in
+# Danish_glosses.csv) is the gloss of the first of these stems that has one. The
+# rarer stems and the Aramaic ones follow, peal (the basic stem) first.
+GENERAL_ORDER = ["qal", "piel", "hif", "hit", "nif", "pual", "hof"]
+FALLBACK_ORDER = ["default", *GENERAL_ORDER, "peal"]
+FALLBACK_ORDER += [s for s in STEM_COLUMNS if s not in FALLBACK_ORDER]
+
+
+def general_from_stems(glosses: dict[str, str]) -> str:
+    """The General meaning taken from the stems, ignoring any General gloss."""
+    stems = {s: g for s, g in glosses.items() if s != "default"}
+    source = gloss_source(stems, "")
+    return stems[source] if source else ""
+
+
+def gloss_source(glosses: dict[str, str], stem: str) -> str | None:
+    """Which entry gives the gloss for an occurrence in `stem`: the stem's own
+    gloss, else the fallback described above. None if there are no glosses."""
+    if stem and stem != "NA" and glosses.get(stem):
+        return stem
+    for s in FALLBACK_ORDER:
+        if glosses.get(s):
+            return s
+    return next((s for s in sorted(glosses) if glosses[s]), None)
+
 
 def set_gloss(store: Store, lex_id: str, gloss_language: str, stem: str, gloss: str) -> None:
     """Set the user's gloss; an empty gloss removes the user's own entry."""

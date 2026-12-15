@@ -211,12 +211,14 @@ class DeckConfig:
     include_lex: list[str] = field(default_factory=list)
     exclude_lex: list[str] = field(default_factory=list)
     split_stems: bool = False             # one card per verbal stem
+    general_gloss: bool = False           # one meaning for all stems of a verb (not with split_stems)
     gloss_language: str = "English"
     new_per_day: int = 10
     max_reviews_per_day: int = 200
     desired_retention: float = 0.9
     answer_mode: str = "typed"            # 'typed' | 'self' (show answer, rate yourself)
     show_lexeme: bool = False             # show the dictionary form with the question
+    show_translation: bool = True         # show an English translation with the answer
 
     def to_json(self) -> str:
         data = asdict(self)

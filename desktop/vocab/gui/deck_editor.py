@@ -394,12 +394,24 @@ class DeckEditor(QDialog):
         self.gloss.setCurrentText(cfg.gloss_language)
         self.split = QCheckBox("Learn each verbal stem as a separate word (e.g. qal and piel)")
         self.split.setChecked(cfg.split_stems and not greek)
+        self.general = QCheckBox("Use one general meaning for all stems of a verb")
+        self.general.setToolTip("Ask for the General gloss (usually the meaning in qal) "
+                                "whatever the stem. Simpler, but less exact: a hifil form is then "
+                                "asked with the basic meaning of the verb.")
+        self.general.setChecked(cfg.general_gloss and not cfg.split_stems and not greek)
+        # A card for one stem is about that stem's own meaning, so the two exclude each other.
+        self.general.setEnabled(not self.split.isChecked())
+        self.split.toggled.connect(self._split_toggled)
         self.mode = QComboBox()
         self.mode.addItem("Type the gloss", "typed")
         self.mode.addItem("Show the answer and rate yourself (like Anki)", "self")
         self.mode.setCurrentIndex(self.mode.findData(cfg.answer_mode))
         self.show_lex = QCheckBox("Show the dictionary form with the question")
         self.show_lex.setChecked(cfg.show_lexeme)
+        self.show_translation = QCheckBox("Show an English translation with the answer")
+        self.show_translation.setToolTip("The Berean Standard Bible, with the word you are learning "
+                                         "highlighted where it has a counterpart.")
+        self.show_translation.setChecked(cfg.show_translation)
         self.new_per_day = QSpinBox()
         self.new_per_day.setRange(0, 9999)
         self.new_per_day.setValue(cfg.new_per_day)
@@ -416,8 +428,10 @@ class DeckEditor(QDialog):
         sf.addRow("Gloss language", self.gloss)
         if not greek:
             sf.addRow("", self.split)
+            sf.addRow("", self.general)
         sf.addRow("Answer", self.mode)
         sf.addRow("", self.show_lex)
+        sf.addRow("", self.show_translation)
         sf.addRow("New words per day", self.new_per_day)
         sf.addRow("Maximum reviews per day", self.max_reviews)
         ret_note = QLabel("The chance of remembering a word when it comes up. Higher means "
@@ -476,11 +490,18 @@ class DeckEditor(QDialog):
             include_lex=self.deck.config.include_lex if self.deck else [],
             exclude_lex=self.deck.config.exclude_lex if self.deck else [],
             split_stems=self.split.isChecked() and not greek,
+            general_gloss=self.general.isChecked() and not self.split.isChecked() and not greek,
             gloss_language=self.gloss.currentText(),
             new_per_day=self.new_per_day.value(), max_reviews_per_day=self.max_reviews.value(),
             desired_retention=round(self.retention.value(), 2),
             answer_mode=self.mode.currentData(), show_lexeme=self.show_lex.isChecked(),
+            show_translation=self.show_translation.isChecked(),
         )
+
+    def _split_toggled(self, on: bool) -> None:
+        self.general.setEnabled(not on)
+        if on:
+            self.general.setChecked(False)
 
     def card_count(self) -> int:
         return len(decks.deck_cards(self.store.con, self.config()))

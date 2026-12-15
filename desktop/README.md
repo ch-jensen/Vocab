@@ -27,6 +27,7 @@ The database is generated, so it isn't committed.
 | `words` | all 426,590 occurrences: pointed form, trailer, qere, stem, tense, person/number/gender, state and pronominal suffix, with the clause and verse each belongs to |
 | `clauses`, `verses` | context. A clause's text is `form_utf8 + trailer_utf8` of its words, ordered by `node` |
 | `glosses` | per gloss language, lexeme and stem (`default` or a stem such as `piel`) |
+| `translations`, `translation_links` | the Berean Standard Bible per clause (Hebrew) or verse (Greek), and which characters of it render each word |
 | `plans`, `plan_items` | predefined study orders: Hebrew by frequency (with or without proper nouns) and Aramaic by frequency |
 | `meta` | schema version, BHSA version, build time, licence |
 
@@ -47,8 +48,13 @@ python -m venv .venv
 | `occurrences.py` | Chooses which attested form to show: forms not seen yet first, weighted by frequency |
 | `answers.py` | Answer checking (several glosses, parentheses, a leading "to", typos) and mapping to FSRS ratings using correctness and response time |
 | `session.py` | The daily queue (learning → due reviews → new cards, with daily limits; the day starts at 04:00) and FSRS scheduling |
-| `migrate.py` | Imports `*_score.csv` files from the notebook version |
 | `cli.py` | A command-line study loop for trying it out: `python -m vocab --help` |
+
+**Verb glosses.** A verb form is asked with its stem's own gloss, else the General gloss. A verb with
+glosses per stem only, like all verbs in `Danish_glosses.csv`, gets its General meaning from the first
+stem that has a gloss: qal, piel, hifil, hitpael, nifal, pual, hofal, then the rarer and Aramaic stems
+(`glosses.FALLBACK_ORDER`). It is worked out when needed, so it follows the user's own edits. With
+`general_gloss`, a deck setting, all stems are asked with the General meaning.
 
 **Cards.** A card is a lexeme (stem `*`) or, with `split_stems`, a lexeme plus a verbal stem. The
 review state is shared by all decks, so a word learned in one deck counts in every other deck.
@@ -216,9 +222,25 @@ Settings → Privacy & Security → *Open Anyway*). Notarization needs an Apple 
 **Not yet tested on a real Mac.** The workflow builds, tests and self-tests the app on Apple's
 runners, but the app hasn't been opened by hand on a Mac yet.
 
+# English translation
+
+`make_translation.py` links the Berean Standard Bible (BSB, public domain) to the words of both
+corpora and writes `sources/translation/bsb_*.tsv.gz`, which are committed, so `build_db.py` needs
+nothing else. Run it again only for new sources or another version of the corpora (the files are
+keyed to the nodes of BHSA 2021 and N1904 1.0.0; `build_db.py` stops if they don't fit).
+
+* **Hebrew:** [Open Hebrew Bible Project](https://github.com/eliranwong/OpenHebrewBible) by Eliran Wong
+  (CC BY-NC 4.0) links an edition of the BSB to BHSA 4c; word numbers go 4c → 2017 → 2021. The text is
+  shown per clause; *…* marks words of another clause in between. 98% of the clauses have a text.
+* **Greek:** [Clear Bible's alignments](https://github.com/Clear-Bible/Alignments) (CC BY 4.0) link the BSB to
+  the SBLGNT; MACULA Greek's table maps Nestle 1904 to the SBLGNT. The text is shown per verse.
+* **Highlighting:** 80% of the Hebrew and 88% of the Greek words have a counterpart; for nouns, verbs
+  and adjectives it is 92–98%. The object marker has none, and *w-* and the article only when the
+  translation has *and*, *the* etc. at that place.
+
 # Greek New Testament
 
-The database (schema 2) holds two corpora, built by `build_db.py`:
+The database (schema 3) holds two corpora, built by `build_db.py`:
 
 | Corpus | Source | Licence |
 |---|---|---|

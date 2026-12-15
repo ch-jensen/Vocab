@@ -28,6 +28,7 @@ from typing import Callable
 
 from fsrs import Card, Rating, Scheduler, State
 
+from .glosses import gloss_source
 from . import answers
 from .decks import ALL_STEMS, RTL_LANGUAGES, CardKey, Deck, deck_cards, occurrences
 from .occurrences import choose_occurrence
@@ -82,6 +83,8 @@ class StudyItem:
     voice: str = "NA"          # Greek verbs
     mood: str = "NA"
     noun_case: str = "NA"      # Greek nouns, adjectives, pronouns, participles
+    # English text and the parts (start, end) that render the word; None if not shown.
+    translation: tuple[str, list[tuple[int, int]]] | None = None
 
     @property
     def rtl(self) -> bool:
@@ -106,13 +109,17 @@ class Counts:
     learning_later: int = 0   # words in learning not due yet but coming back later today
 
 
-def expected_gloss(glosses: dict[str, str], occurrence_stem: str, card_stem: str) -> str:
-    """Gloss for an occurrence: its stem's gloss and/or the default gloss."""
-    stem = card_stem if card_stem != ALL_STEMS else occurrence_stem
-    parts = [glosses[s] for s in (stem, "default") if s in glosses and s != "NA"]
-    if not parts and glosses:
-        parts = [next(iter(glosses.values()))]
-    return "; ".join(dict.fromkeys(parts))
+def expected_gloss(glosses: dict[str, str], occurrence_stem: str, card_stem: str,
+                   general: bool = False) -> str:
+    """Gloss for an occurrence: its stem's own gloss, else the General gloss, else
+    the gloss of the basic stem (see glosses.gloss_source). With `general`, the
+    stem of the occurrence is ignored; a card for one stem keeps that stem's gloss."""
+    if card_stem != ALL_STEMS:
+        stem = card_stem
+    else:
+        stem = "" if general else occurrence_stem
+    source = gloss_source(glosses, stem)
+    return glosses[source] if source else ""
 
 
 def card_from_row(row: sqlite3.Row) -> Card:
@@ -147,6 +154,9 @@ class StudySession:
         self.keys = deck_cards(self.con, self.cfg)
         self._load_keys()
         self.last_lex: str | None = None
+        # Study ahead: words in learning that come back later today are shown now,
+        # without waiting for their step. Chosen on the "finished for now" screen.
+        self.learn_ahead = False
 
     # --- queue -------------------------------------------------------------
     def _load_keys(self) -> None:
@@ -222,8 +232,10 @@ class StudySession:
         out: list[tuple[CardKey, sqlite3.Row | None]] = []
         today = day_start(now, self.tz)
         learning = (State.Learning, State.Relearning)
-        # 1. Learning steps taken today that are due now.
-        for row in self._due_cards(learning, now, 2, since=today):
+        # 1. Learning steps taken today that are due now (or later today, when
+        #    studying ahead).
+        until = today + timedelta(days=1) if self.learn_ahead else now
+        for row in self._due_cards(learning, until, 2, before=self.learn_ahead, since=today):
             out.append((CardKey(row["lex_id"], row["stem"]), row))
         # 2. Due: words left in learning from an earlier day, then learned words due
         #    any time today (not only what is due this minute).
@@ -282,7 +294,7 @@ class StudySession:
         word = self.store.word(node)
         lex = self.store.lexeme(key.lex_id)
         glosses = self.store.glosses(key.lex_id, self.cfg.gloss_language)
-        gloss = expected_gloss(glosses, word["stem"], key.stem)
+        gloss = expected_gloss(glosses, word["stem"], key.stem, self.cfg.general_gloss)
         return StudyItem(
             group=self.group_of(row),
             key=key, card_id=card_id, is_new=row is None, node=node,
@@ -293,6 +305,7 @@ class StudySession:
             language=lex["language"], voice=word["voice"], mood=word["mood"],
             noun_case=word["noun_case"],
             gloss=gloss, expected=answers.split_glosses(gloss),
+            translation=self.store.translation(word) if self.cfg.show_translation else None,
         )
 
     def preview(self, item: StudyItem) -> dict[Rating, datetime]:

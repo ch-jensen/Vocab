@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMainWin
 from .. import __version__
 from .. import glosses, reminder
 from . import theme
-from ..migrate import import_score_csv
 from ..store import APP_ROOT, Store
 from .about import AboutDialog
 from .home import HomePage
@@ -67,9 +66,6 @@ class MainWindow(QMainWindow):
         self.study.finished.connect(self.show_home)
 
         file_menu = self.menuBar().addMenu("&File")
-        imp = QAction("&Import scores from the notebook version…", self)
-        imp.triggered.connect(self.import_scores)
-        file_menu.addAction(imp)
         imp_deck = QAction("Import &deck…", self)
         imp_deck.triggered.connect(self.home.import_deck)
         file_menu.addAction(imp_deck)
@@ -160,22 +156,6 @@ class MainWindow(QMainWindow):
     def start_study(self, deck) -> None:
         self.pages.setCurrentWidget(self.study)
         self.study.start(deck)
-
-    def import_scores(self) -> None:
-        files, _ = QFileDialog.getOpenFileNames(
-            self, "Import score files", "", "Score files (*_score.csv);;CSV files (*.csv)")
-        if not files:
-            return
-        lines = []
-        for path in files:
-            try:
-                r = import_score_csv(self.store, path)
-                lines.append(f"{path}: {r.imported} words imported, {r.skipped_existing} already "
-                             f"present, {r.unknown} not found")
-            except Exception as exc:   # a malformed file should not crash the app
-                lines.append(f"{path}: could not be read ({exc})")
-        QMessageBox.information(self, "Import", "\n".join(lines))
-        self.home.refresh()
 
 
 class _Prewarm(QRunnable):

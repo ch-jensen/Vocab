@@ -67,8 +67,10 @@ by the Center of Biblical Languages and Computing and the ETCBC.</p>
   <li><b>Glosses.</b> Hebrew: English and Danish. Greek: Danish, English, Dutch, Portuguese,
       Swahili and (partly) Spanish. Edit any gloss while studying, or import
       a gloss file in another language.</li>
+  <li><b>Translation.</b> With the answer you see the passage in English, with the word you are
+      learning highlighted. It can be turned off for each deck.</li>
   <li><b>Sharing.</b> Export a deck (with your own glosses, without your progress) and import
-      decks from others. Progress from the notebook version can be imported too.</li>
+      decks from others.</li>
 </ul>
 """
 
@@ -141,6 +143,13 @@ Ezer IT Consulting (Claus Tøndering), used with permission:
 <a href="https://learner.bible">learner.bible</a>,
 <a href="https://github.com/EzerIT/BibleOL">github.com/EzerIT/BibleOL</a>. Two Danish glosses
 are corrected in Vocab.</p>
+<p>English translation: the Berean Standard Bible (BSB), in the public domain:
+<a href="https://berean.bible">berean.bible</a>. Its links to the words and clauses of the BHSA are from
+the Open Hebrew Bible Project by Eliran Wong, licensed under CC BY-NC 4.0:
+<a href="https://github.com/eliranwong/OpenHebrewBible">github.com/eliranwong/OpenHebrewBible</a>.
+Its links to the Greek text are by Clear Bible (Biblica), licensed under CC BY 4.0:
+<a href="https://github.com/Clear-Bible/Alignments">github.com/Clear-Bible/Alignments</a>. The links
+were adapted for Vocab.</p>
 
 <h2>Components</h2>
 <table>
