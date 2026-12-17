@@ -280,6 +280,7 @@ class DeckEditor(QDialog):
                          new_per_day=self.new_per_day.value(),
                          max_reviews_per_day=self.max_reviews.value(),
                          desired_retention=round(self.retention.value(), 2),
+                         max_interval=self.max_interval.value() or None,
                          answer_mode=self.mode.currentData(), show_lexeme=self.show_lex.isChecked())
         self._build(cfg)
 
@@ -423,6 +424,14 @@ class DeckEditor(QDialog):
         self.retention.setSingleStep(0.01)
         self.retention.setValue(cfg.desired_retention)
 
+        self.max_interval = QSpinBox()
+        self.max_interval.setRange(0, 36500)
+        self.max_interval.setSpecialValueText("No limit")         # 0
+        self.max_interval.valueChanged.connect(
+            lambda n: self.max_interval.setSuffix(" day" if n == 1 else " days"))
+        self.max_interval.setSuffix(" days")
+        self.max_interval.setValue(cfg.max_interval or 0)
+
         study = QWidget()
         sf = QFormLayout(study)
         sf.addRow("Gloss language", self.gloss)
@@ -440,6 +449,13 @@ class DeckEditor(QDialog):
         ret_note.setObjectName("muted")
         sf.addRow("Desired retention", self.retention)
         sf.addRow("", ret_note)
+        max_note = QLabel("Every word you have learned comes back at least this often, however "
+                          "well you know it. Type e.g. 30, or 0 for no limit. A short maximum "
+                          "means more reviews.")
+        max_note.setWordWrap(True)
+        max_note.setObjectName("muted")
+        sf.addRow("Maximum interval", self.max_interval)
+        sf.addRow("", max_note)
 
         tabs = QTabWidget()
         tabs.addTab(scrolled(words), "Words")
@@ -494,6 +510,7 @@ class DeckEditor(QDialog):
             gloss_language=self.gloss.currentText(),
             new_per_day=self.new_per_day.value(), max_reviews_per_day=self.max_reviews.value(),
             desired_retention=round(self.retention.value(), 2),
+            max_interval=self.max_interval.value() or None,
             answer_mode=self.mode.currentData(), show_lexeme=self.show_lex.isChecked(),
             show_translation=self.show_translation.isChecked(),
         )

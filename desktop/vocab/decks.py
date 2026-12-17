@@ -22,10 +22,10 @@ import json
 import re
 import sqlite3
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import NamedTuple
 
-from .store import Store, ts
+from .store import Store, day_start, ts
 
 ALL_STEMS = "*"   # card stem for a whole-lexeme card
 
@@ -216,6 +216,7 @@ class DeckConfig:
     new_per_day: int = 10
     max_reviews_per_day: int = 200
     desired_retention: float = 0.9
+    max_interval: int | None = None       # days until a learned word returns at the latest
     answer_mode: str = "typed"            # 'typed' | 'self' (show answer, rate yourself)
     show_lexeme: bool = False             # show the dictionary form with the question
     show_translation: bool = True         # show an English translation with the answer
@@ -250,6 +251,8 @@ class DeckConfig:
             raise ValueError(f"answer_mode must be typed/self, not {self.answer_mode!r}")
         if not 0.5 <= self.desired_retention <= 0.99:
             raise ValueError("desired_retention must be between 0.5 and 0.99")
+        if self.max_interval is not None and self.max_interval < 1:
+            raise ValueError("max_interval must be at least 1 day")
         if self.new_per_day < 0 or self.max_reviews_per_day < 0:
             raise ValueError("daily limits cannot be negative")
 
@@ -523,6 +526,25 @@ def get_deck(store: Store, name_or_id: str | int) -> Deck | None:
 def list_decks(store: Store) -> list[Deck]:
     return [Deck(r[0], r[1], DeckConfig.from_json(r[2])) for r in
             store.con.execute("SELECT deck_id, name, config FROM decks ORDER BY name")]
+
+
+def latest_due(last_review: datetime, max_interval: int, tz: tzinfo | None = None) -> datetime:
+    """Start of the study day a learned word returns on at the latest, in a deck
+    with a maximum interval. (Noon, so a change to summer time can't shift the day.)"""
+    return day_start(day_start(last_review, tz) + timedelta(days=max_interval, hours=12), tz)
+
+
+def interval_limits(store: Store) -> dict[CardKey, int]:
+    """The maximum interval of every card in a deck that has one (the shortest, if
+    the card is in several). Schedules are shared between decks, so a word may have
+    been given a longer interval in another deck, or before the maximum was set."""
+    limits: dict[CardKey, int] = {}
+    for deck in list_decks(store):
+        days = deck.config.max_interval
+        if days is not None:
+            for key in deck_cards(store.con, deck.config):
+                limits[key] = min(days, limits.get(key, days))
+    return limits
 
 
 def plans(store: Store) -> list[sqlite3.Row]:

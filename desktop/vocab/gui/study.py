@@ -82,7 +82,7 @@ class StudyPage(QWidget):
         self.reference.setAlignment(Qt.AlignCenter)
         self.reference.setObjectName("muted")
         self.lexeme_hint = QLabel()
-        self.lexeme_hint.setFont(hebrew_font(18))
+        self.lexeme_hint.setFont(hebrew_font(28))
         self.lexeme_hint.setAlignment(Qt.AlignCenter)
 
         # Answer area: typed or self-graded
@@ -264,11 +264,9 @@ class StudyPage(QWidget):
             w.show()
         item = self.item
         # Hebrew is shown right to left in a Hebrew font, Greek left to right in a Greek font.
-        # Long clauses are set smaller, so the answer fits below them.
-        length = sum(len(w.form) + len(w.trailer) for w in item.clause)
-        smaller = 0 if length <= 90 else 5 if length <= 180 else 9
-        self.clause.setFont(text_font(item.language, (30 if item.rtl else 26) - smaller))
-        self.lexeme_hint.setFont(text_font(item.language, 18))
+        # The same size for every clause: long ones take more lines, and the page scrolls.
+        self.clause.setFont(text_font(item.language, 30 if item.rtl else 26))
+        self.lexeme_hint.setFont(text_font(item.language, 28 if item.rtl else 24))
         self.clause.setText(clause_html(item))
         new = f' · <span style="color:{C.good}">new word</span>' if item.is_new else ""
         self.reference.setTextFormat(Qt.RichText)
@@ -289,6 +287,7 @@ class StudyPage(QWidget):
         """0: type the answer, 1: show the answer, 2: rate it, 3: next."""
         self.controls.setCurrentIndex(page)
         self.typed.setVisible(page == 0)
+        self.controls.setVisible(page != 0)          # no empty space below while typing
 
     def _bring_into_view(self, widget: QWidget) -> None:
         """If the page doesn't fit in the window: from the top, but with `widget` in view."""
@@ -296,7 +295,19 @@ class StudyPage(QWidget):
             self.scroll.widget().layout().activate()
             self.scroll.verticalScrollBar().setValue(0)
             self.scroll.ensureWidgetVisible(widget, 0, 8)
+            if widget is self.typed:
+                # In a small window, rather the word asked for than the whole answer box.
+                bar = self.scroll.verticalScrollBar()
+                bar.setValue(min(bar.value(), self._word_top()))
         QTimer.singleShot(0, self, scroll)           # once the new texts have their size
+
+    def _word_top(self) -> int:
+        """About where the line with the highlighted word starts on the page (one
+        line early, to be sure)."""
+        lengths = [len(w.form) + len(w.trailer) for w in self.item.clause]
+        before = sum(n for n, w in zip(lengths, self.item.clause) if w.node < self.item.node)
+        line = self.clause.fontMetrics().lineSpacing()
+        return max(int(self.clause.y() + self.clause.height() * before / max(sum(lengths), 1) - line), 0)
 
     def _show_done(self) -> None:
         for w in (self.clause, self.reference, self.lexeme_hint, self.typed, self.controls):
@@ -392,7 +403,7 @@ class StudyPage(QWidget):
         family = ", ".join(f"'{f}'" for f in text_font(item.language, 20).families())
         # The marks (U+200E) keep the Hebrew to the left of the gloss, whatever it starts with.
         self.feedback.setText(
-            f'{above}&lrm;<span style="font-family:{family}; font-size:{24 if item.rtl else 20}pt;">'
+            f'{above}&lrm;<span style="font-family:{family}; font-size:{28 if item.rtl else 24}pt;">'
             f'{html.escape(item.voc_lex_utf8)}</span>&lrm;'
             + ("<br>" if long else f'<span style="color:{C.muted}; font-size:20pt;"> – </span>')
             + f'<span style="font-size:{15 if long else 20}pt;">{html.escape(gloss)}</span>')
