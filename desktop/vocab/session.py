@@ -12,6 +12,9 @@ The same lexeme is not shown twice in a row if anything else is available.
 The day starts at 04:00 local time, as in Anki. As in Anki, learned words are
 due for the whole study day they fall on: a word due today at 19:48 can be
 reviewed from 04:00. Words in learning keep their exact times (1 or 10 minutes).
+With a maximum interval in the deck, learned words also return once that many days
+have passed since their last review, even if they are scheduled for later (in
+another deck, or before the maximum was set). The stored schedule is left alone.
 A word left in learning from an earlier day (its step was never finished) is
 counted and studied with the due words at the start of the next day; "learning"
 only covers steps taken today.
@@ -149,6 +152,8 @@ class StudySession:
         self.rng = rng or random.Random()
         params = fsrs_parameters(store)
         kwargs = {"parameters": params} if params else {}
+        if self.cfg.max_interval is not None:
+            kwargs["maximum_interval"] = self.cfg.max_interval
         self.scheduler = Scheduler(desired_retention=self.cfg.desired_retention,
                                    enable_fuzzing=fuzzing, **kwargs)
         self.keys = deck_cards(self.con, self.cfg)
@@ -176,6 +181,14 @@ class StudySession:
             (self.deck.deck_id, since)).fetchone()
         return row[0], row[1]
 
+    def _limit_reached(self, today: datetime) -> str:
+        """Learned words last reviewed before this time have reached the deck's
+        maximum interval by the study day starting at `today`."""
+        if self.cfg.max_interval is None:
+            return ""                    # before any time
+        return ts(day_start(today + timedelta(hours=12) - timedelta(days=self.cfg.max_interval - 1),
+                            self.tz))
+
     def counts(self) -> Counts:
         now = ts(self.clock())
         today = day_start(self.clock(), self.tz)
@@ -188,11 +201,12 @@ class StudySession:
               -- left in learning from an earlier day: counted as due
               COALESCE(SUM(c.state IN (1, 3) AND c.due < :sod), 0),
               -- learned words due any time today
-              COALESCE(SUM(c.state = 2 AND c.due < :eod), 0),
+              COALESCE(SUM(c.state = 2 AND (c.due < :eod OR c.last_review < :limit)), 0),
               -- in learning, coming back later today
               COALESCE(SUM(c.state IN (1, 3) AND c.due > :now AND c.due < :eod), 0)
             FROM cards c JOIN temp.deck_keys k ON k.lex_id = c.lex_id AND k.stem = c.stem
-            """, {"now": now, "sod": ts(today), "eod": end_of_day}).fetchone()
+            """, {"now": now, "sod": ts(today), "eod": end_of_day,
+                  "limit": self._limit_reached(today)}).fetchone()
         unseen = self.con.execute("""
             SELECT COUNT(*) FROM temp.deck_keys k
             WHERE NOT EXISTS (SELECT 1 FROM cards c WHERE c.lex_id = k.lex_id AND c.stem = k.stem)
@@ -204,12 +218,13 @@ class StudySession:
                       learning_later=learning_later)
 
     def _due_cards(self, states: tuple[int, ...], until: datetime, limit: int,
-                   before: bool = False, since: datetime | None = None) -> list[sqlite3.Row]:
+                   before: bool = False, since: datetime | None = None,
+                   reviewed_before: str = "") -> list[sqlite3.Row]:
         """Cards in `states` due at or before `until` (strictly before, if `before`),
-        and not before `since` if given."""
+        and not before `since` if given; also those last reviewed before `reviewed_before`."""
         marks = ",".join("?" * len(states))
         op = "<" if before else "<="
-        params: list = [*states, ts(until)]
+        params: list = [*states, ts(until), reviewed_before]
         lower = ""
         if since is not None:
             lower = "AND c.due >= ?"
@@ -217,7 +232,7 @@ class StudySession:
         return self.con.execute(f"""
             SELECT c.* FROM cards c
             JOIN temp.deck_keys k ON k.lex_id = c.lex_id AND k.stem = c.stem
-            WHERE c.state IN ({marks}) AND c.due {op} ? {lower}
+            WHERE c.state IN ({marks}) AND (c.due {op} ? OR c.last_review < ?) {lower}
             ORDER BY c.due LIMIT ?""", (*params, limit)).fetchall()
 
     def _new_keys(self, limit: int) -> list[CardKey]:
@@ -245,7 +260,7 @@ class StudySession:
         if review_left > 0:
             end_of_day = today + timedelta(days=1)
             for row in self._due_cards((State.Review,), end_of_day, min(review_left, 2),
-                                       before=True):
+                                       before=True, reviewed_before=self._limit_reached(today)):
                 out.append((CardKey(row["lex_id"], row["stem"]), row))
         new_left = self.cfg.new_per_day - new_today
         if new_left > 0:

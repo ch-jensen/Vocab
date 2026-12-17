@@ -225,3 +225,22 @@ def test_reminder_dialog(store, monkeypatch):
     dialog.enabled.setChecked(False)
     dialog.accept()
     assert seen[-1] == "off"
+
+
+def test_maximum_interval_counts_in_reminder_and_forecast(store):
+    from vocab import decks, stats
+    from vocab.decks import DeckConfig
+    a, b = hebrew_keys(store, 2)
+    for key, days_ago in ((a, 31), (b, 27)):
+        add_card(store, key, 2, NOW + timedelta(days=200))
+        store.con.execute("UPDATE cards SET last_review = ? WHERE lex_id = ?",
+                          (ts(NOW - timedelta(days=days_ago)), key[0]))
+    decks.create_deck(store, "Free", DeckConfig(plan_id="hebrew-frequency"))
+    assert reminder.due_words(store, NOW) == 0
+    assert sum(n for _, n in stats.forecast(store, 30, NOW)) == 0
+    decks.create_deck(store, "Sixty", DeckConfig(plan_id="hebrew-frequency", max_interval=60))
+    assert reminder.due_words(store, NOW) == 0
+    decks.create_deck(store, "Thirty", DeckConfig(plan_id="hebrew-frequency", max_interval=30))
+    assert reminder.due_words(store, NOW) == 1                     # the shortest maximum counts
+    fc = [n for _, n in stats.forecast(store, 30, NOW)]
+    assert fc[0] == 1 and fc[3] == 1 and sum(fc) == 2

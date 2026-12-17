@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QFormLayout, QHBoxLayo
 
 from .. import glosses
 from ..store import Store
-from .common import hebrew_font, stem_label
+from .common import stem_label, text_font
 from .theme import C
 
 
@@ -25,7 +25,8 @@ class GlossDialog(QDialog):
         self.setMinimumWidth(500)
 
         word = QLabel(lex["voc_lex_utf8"])
-        word.setFont(hebrew_font(24))
+        greek = lex["language"] == "Greek"
+        word.setFont(text_font(lex["language"], 24 if greek else 28))     # as on the study page
         word.setAlignment(Qt.AlignCenter)
         self.builtin = glosses.builtin_glosses(store, lex_id, gloss_language)
         stems = [s for s, _ in store.stem_counts(lex_id) if s != "NA"]

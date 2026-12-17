@@ -19,7 +19,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape
 
 from . import decks
-from .store import APP_ROOT, Store, default_user_db, ts
+from .store import APP_ROOT, Store, default_user_db, parse_ts, ts
 
 TASK_NAME = "Vocab review reminder"                       # Windows Task Scheduler
 AGENT_LABEL = "io.github.ch-jensen.vocab.reminder"         # macOS LaunchAgent
@@ -49,12 +49,21 @@ def deck_keys(store: Store) -> set[tuple[str, str]]:
 
 def due_words(store: Store, now: datetime | None = None) -> int:
     """Cards to review now: cards in a deck, learned or in learning, whose time has
-    come. A card in several decks counts once."""
+    come (or whose deck's maximum interval has passed). A card in several decks
+    counts once."""
     now = now or datetime.now(timezone.utc)
     keys = deck_keys(store)
-    rows = store.con.execute("SELECT lex_id, stem FROM cards "
-                             "WHERE state IN (1, 2, 3) AND due <= ?", (ts(now),))
-    return sum((lex_id, stem) in keys for lex_id, stem in rows)
+    due = {(r[0], r[1]) for r in store.con.execute(
+        "SELECT lex_id, stem FROM cards WHERE state IN (1, 2, 3) AND due <= ?", (ts(now),))}
+    limits = decks.interval_limits(store)
+    if limits:
+        for lex_id, stem, last in store.con.execute(
+                "SELECT lex_id, stem, last_review FROM cards "
+                "WHERE state = 2 AND due > ? AND last_review IS NOT NULL", (ts(now),)):
+            days = limits.get((lex_id, stem))
+            if days is not None and decks.latest_due(parse_ts(last), days) <= now:
+                due.add((lex_id, stem))
+    return len(due & keys)
 
 
 def message(n: int) -> str:
