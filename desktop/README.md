@@ -47,7 +47,7 @@ python -m venv .venv
 | `decks.py` | Deck definitions (`DeckConfig`): a predefined plan or filters, and the SQL that turns them into cards and occurrences |
 | `occurrences.py` | Chooses which attested form to show: forms not seen yet first, weighted by frequency |
 | `answers.py` | Answer checking (several glosses, parentheses, a leading "to", typos) and mapping to FSRS ratings using correctness and response time |
-| `session.py` | The daily queue (learning → due reviews → new cards, with daily limits; the day starts at 04:00) and FSRS scheduling |
+| `session.py` | The daily queue (learning → due reviews → new cards, with daily limits; the day starts at 04:00) and FSRS scheduling. A deck's *maximum interval* caps new intervals and brings back words scheduled further ahead, without changing their stored schedule (`_limit_reached`; `decks.interval_limits` for the reminder and the forecast) |
 | `cli.py` | A command-line study loop for trying it out: `python -m vocab --help` |
 
 **Verb glosses.** A verb form is asked with its stem's own gloss, else the General gloss. A verb with

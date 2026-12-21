@@ -663,3 +663,45 @@ def test_translation_spans_are_valid(store):
             assert 0 <= start < end <= len(text) and text[start:end].strip() == text[start:end]
         n += 1
     assert n == store.con.execute("SELECT COUNT(*) FROM bhsa.translation_links").fetchone()[0] > 400_000
+
+
+# --- maximum interval ---------------------------------------------------------
+
+def test_maximum_interval_caps_new_intervals(store, clock):
+    s = session(store, DeckConfig(plan_id="hebrew-frequency", new_per_day=1, max_interval=7), clock)
+    item = s.next_item()
+    for _ in range(5):                                   # would grow to months
+        assert all((due - clock.now).days <= 7 for due in s.preview(item).values())
+        out = s.rate(item, Rating.Easy)
+        assert out.due <= clock.now + timedelta(days=7)
+        clock.now = out.due + timedelta(hours=1)
+        s.cfg.new_per_day = 0
+        item = s.next_item()
+    assert out.due.date() == (clock.now).date()
+
+
+def test_maximum_interval_brings_back_words_scheduled_later(store, clock):
+    cfg = DeckConfig(plan_id="hebrew-frequency", new_per_day=0)
+    free = session(store, cfg, clock, name="free")
+    key = free.keys[0]
+    due = ts(clock.now + timedelta(days=200))
+    store.con.execute("INSERT INTO cards (lex_id, stem, state, stability, difficulty, due, last_review, "
+                      "created_at) VALUES (?, ?, 2, 200, 5, ?, ?, ?)",
+                      (*key, due, ts(clock.now), ts(clock.now)))
+    capped = session(store, DeckConfig(plan_id="hebrew-frequency", new_per_day=0, max_interval=30),
+                     clock, name="capped")
+    clock.advance(days=29)
+    assert capped.counts().review == 0 and capped.next_item() is None
+    clock.now = clock.now.replace(hour=5) + timedelta(days=1)     # day 30, from the morning
+    assert capped.counts().review == 1 and capped.next_item().key == key
+    assert free.counts().review == 0 and free.next_item() is None
+    assert store.con.execute("SELECT due FROM cards").fetchone()[0] == due     # untouched
+    capped.rate(capped.next_item(), Rating.Good)
+    assert capped.counts().review == 0
+
+
+def test_maximum_interval_is_validated_and_saved():
+    assert DeckConfig.from_json(DeckConfig(max_interval=30).to_json()).max_interval == 30
+    assert DeckConfig.from_json("{}").max_interval is None
+    with pytest.raises(ValueError):
+        DeckConfig(max_interval=0).validate()

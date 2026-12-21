@@ -832,9 +832,35 @@ def test_long_clause_is_not_cut_off(app, store, monkeypatch):
     assert page.scroll.verticalScrollBar().maximum() > 0
     assert not page.feedback.visibleRegion().isEmpty()            # the gloss is in view
     assert page.feedback.visibleRegion().boundingRect().height() == page.feedback.height()
+    size = page.clause.font().pointSize()
     page.next_card()
     for _ in range(3):
         app.processEvents()
+    assert page.clause.font().pointSize() == size == 30           # whatever the length
     assert page.scroll.verticalScrollBar().value() == 0           # the next question from the top
     assert page.answer.visibleRegion().boundingRect().height() == page.answer.height()
     win.close()
+
+
+def test_maximum_interval_in_deck_editor(app, store):
+    from vocab.gui.deck_editor import DeckEditor
+    deck = decks.create_deck(store, "M", DeckConfig(plan_id="hebrew-frequency"))
+    dlg = DeckEditor(store, deck)
+    assert dlg.max_interval.text() == "No limit" and dlg.config().max_interval is None
+    dlg.max_interval.setValue(1)
+    assert dlg.max_interval.text() == "1 day"
+    dlg.max_interval.setValue(30)
+    assert dlg.max_interval.text() == "30 days" and dlg.config().max_interval == 30
+    dlg.corpus.setCurrentIndex(dlg.corpus.findData("n1904"))       # kept when the text changes
+    assert dlg.config().corpus == "n1904" and dlg.config().max_interval == 30
+
+
+def test_gloss_dialog_uses_the_font_of_the_study_page(app, store):
+    from PySide6.QtWidgets import QLabel
+    from vocab.gui.common import text_font
+    from vocab.gui.gloss_dialog import GlossDialog
+    for lex_id in ("hbo:DBR/", "grc:λόγος"):
+        lex = store.lexeme(lex_id)
+        word = next(w for w in GlossDialog(store, lex_id, "English").findChildren(QLabel)
+                    if w.text() == lex["voc_lex_utf8"])
+        assert word.font().families() == text_font(lex["language"], 24).families()

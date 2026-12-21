@@ -147,9 +147,15 @@ def forecast(store: Store, days: int = 30, now: datetime | None = None,
     now = now or datetime.now(timezone.utc)
     today = study_day(now, tz)
     counts = {today + timedelta(days=i): 0 for i in range(days)}
-    for (due,) in store.con.execute(f"SELECT due FROM cards WHERE state = ? AND {where}",
-                                    (int(State.Review), *params)):
-        d = max(study_day(parse_ts(due), tz), today)
+    limits = decks_mod.interval_limits(store)
+    for lex_id, stem, last, due_text in store.con.execute(
+            f"SELECT lex_id, stem, last_review, due FROM cards WHERE state = ? AND {where}",
+            (int(State.Review), *params)):
+        due = parse_ts(due_text)
+        limit = limits.get((lex_id, stem))
+        if limit is not None and last:
+            due = min(due, decks_mod.latest_due(parse_ts(last), limit, tz))
+        d = max(study_day(due, tz), today)
         if d in counts:
             counts[d] += 1
     return sorted(counts.items())

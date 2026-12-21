@@ -117,7 +117,8 @@ come back, and the next word follows at once.</p>
 <p><b>Again</b> sends a word back to learning. <b>Hard</b>, <b>Good</b> and <b>Easy</b> give
 growing intervals: FSRS estimates how stable your memory of the word is and schedules it for when
 you have about a 90% chance of still remembering it (the deck's desired retention, 90% by
-default).</p>
+default). Intervals can grow to months and years. To see words more often, set a <i>Maximum
+interval</i> in the deck's <i>Study</i> tab.</p>
 """
 
 LICENCE = STYLE + f"""
