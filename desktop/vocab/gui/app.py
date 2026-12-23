@@ -173,6 +173,9 @@ class _Prewarm(QRunnable):
             try:
                 decks_mod._askable_stems(con)
                 stats_mod.word_counts(con)
+                from .. import script
+                for corpus in script.UNITS:
+                    script.unit_data(con, corpus)
             finally:
                 con.close()
         except Exception:     # only a speed-up; the app computes these itself if needed

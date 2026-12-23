@@ -12,15 +12,29 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButt
 from ..decks import Deck
 from ..answers import split_glosses
 from ..session import Outcome, StudyItem, StudySession, expected_gloss
+from .. import script
 from ..store import Store
 from .counts import CountsBar
 from .gloss_dialog import GlossDialog
+from .script_keys import ScriptKeys
+from .script_word import ScriptWord
 from .theme import C
 from .common import (GREEK_LABELS, POS_LABELS, TENSE_LABELS,
                      hebrew_font, text_font,
                      interval_text, stem_label)
 
 RATING_LABELS = {Rating.Again: "Again", Rating.Hard: "Hard", Rating.Good: "Good", Rating.Easy: "Easy"}
+
+
+# Script cards answered with a transliteration (the others with a name).
+TRANSLITERATED = ("syllable", "word")
+
+# What to type, for each kind of script card.
+PROMPTS = {
+    "letter": "Type the name of the coloured letter and press Enter",
+    "syllable": "Type the SBL transliteration of the coloured syllable and press Enter",
+    "word": "Type the SBL transliteration of the word and press Enter",
+}
 
 
 def clause_html(item: StudyItem) -> str:
@@ -94,7 +108,16 @@ class StudyPage(QWidget):
         typed_row.addWidget(self.answer)
         typed_row.addStretch()
         self.typed = QWidget()
-        self.typed.setLayout(typed_row)
+        typed_box = QVBoxLayout(self.typed)
+        typed_box.setContentsMargins(0, 0, 0, 0)
+        typed_box.addLayout(typed_row)
+        # Writing cards: buttons with the letters and signs, made when first needed.
+        self.keys_row = QHBoxLayout()
+        self.keys_row.addStretch()
+        self.keys_row.addStretch()
+        typed_box.addLayout(self.keys_row)
+        self.script_keys: dict[str, ScriptKeys] = {}
+        self.answer_font = self.answer.font()
 
         self.show_btn = QPushButton("Show answer  (Space)")
         self.show_btn.clicked.connect(self.reveal)
@@ -181,6 +204,17 @@ class StudyPage(QWidget):
         outer.addWidget(self.controls)
         layout.addStretch(2)
         layout.addWidget(self.clause)
+        # Reading cards: one word, with only the letter, vowel or mark asked in colour.
+        self.word = ScriptWord()
+        self.word.hide()
+        layout.addWidget(self.word)
+        # Writing cards: what to type (the transliteration of the coloured syllable).
+        self.syllable = QLabel()
+        self.syllable.setAlignment(Qt.AlignCenter)
+        self.syllable.setFont(text_font("Greek", 11))      # a font with ḥ, ḇ, ə, ǭ
+        self.syllable.setStyleSheet(f"color: {C.muted};")
+        self.syllable.hide()
+        layout.addWidget(self.syllable)
         layout.addWidget(self.reference)
         layout.addLayout(translation_row)
         layout.addWidget(self.lexeme_hint)
@@ -266,13 +300,28 @@ class StudyPage(QWidget):
         # Hebrew is shown right to left in a Hebrew font, Greek left to right in a Greek font.
         # The same size for every clause: long ones take more lines, and the page scrolls.
         self.clause.setFont(text_font(item.language, 30 if item.rtl else 26))
+        writing = item.sp in TRANSLITERATED
+        self.clause.setVisible(not item.is_script)
+        self.word.setVisible(item.is_script)
+        self.syllable.setVisible(writing)
+        self.syllable.setText(
+            f"Transliterate the {'word' if item.sp == 'word' else 'coloured syllable'} (SBL style); "
+            "the buttons type the special letters" if writing else "")
+        self._set_writing(item if writing else None)
+        if item.is_script:
+            self.word.set_word(item.clause[0].form, text_font(item.language, 60 if item.rtl else 52),
+                               item.segments)
         self.lexeme_hint.setFont(text_font(item.language, 28 if item.rtl else 24))
         self.clause.setText(clause_html(item))
-        new = f' · <span style="color:{C.good}">new word</span>' if item.is_new else ""
+        new = (f' · <span style="color:{C.good}">new {item.sp if item.is_script else "word"}</span>'
+               if item.is_new else "")
         self.reference.setTextFormat(Qt.RichText)
         self.reference.setText(html.escape(item.reference) + new)
         self.lexeme_hint.setText(item.voc_lex_utf8)
-        self.lexeme_hint.setVisible(self.session.cfg.show_lexeme)
+        self.lexeme_hint.setVisible(self.session.cfg.show_lexeme and not item.is_script)
+        self.answer.setPlaceholderText(
+            PROMPTS.get(item.sp, PROMPTS["letter"]) if item.is_script
+            else "Type the gloss and press Enter (empty = I don't know)")
         if self.session.cfg.answer_mode == "self":
             self._set_controls(1)
             self.show_btn.setFocus()
@@ -282,6 +331,26 @@ class StudyPage(QWidget):
             self.answer.setFocus()
         self.timer.start()
         self._bring_into_view(self.typed if self.session.cfg.answer_mode == "typed" else self.clause)
+
+    def _set_writing(self, item: StudyItem | None) -> None:
+        """For a writing card: the answer box in a font for transliteration, with the
+        special letters (ḇ, ʾ, ə, ā) below it; for other cards as usual."""
+        for keys in self.script_keys.values():
+            keys.hide()
+        if item is None:
+            self.answer.setFont(self.answer_font)
+            self.answer.setLayoutDirection(Qt.LeftToRight)
+            self.answer.setAlignment(Qt.AlignLeft)
+            return
+        font = text_font("Greek", 20)                   # Gentium / SBL Greek: ḥ, ḇ, ə, ǭ
+        self.answer.setFont(font)
+        self.answer.setLayoutDirection(Qt.LeftToRight)
+        self.answer.setAlignment(Qt.AlignCenter)
+        keys = self.script_keys.get(item.language)
+        if keys is None:
+            keys = self.script_keys[item.language] = ScriptKeys(item.language, self.answer)
+            self.keys_row.insertWidget(1, keys)
+        keys.show()
 
     def _set_controls(self, page: int) -> None:
         """0: type the answer, 1: show the answer, 2: rate it, 3: next."""
@@ -310,14 +379,15 @@ class StudyPage(QWidget):
         return max(int(self.clause.y() + self.clause.height() * before / max(sum(lengths), 1) - line), 0)
 
     def _show_done(self) -> None:
-        for w in (self.clause, self.reference, self.lexeme_hint, self.typed, self.controls):
+        for w in (self.clause, self.word, self.syllable, self.reference, self.lexeme_hint,
+                  self.typed, self.controls):
             w.hide()
         self.done.show()
         self.ahead_link.hide()
         waiting = self.session.next_learning_due()
         if waiting is None:
             self.done_title.setText("Congratulations!")
-            self.done_text.setText("You have finished this deck for today.")
+            self.done_text.setText("You have finished this deck for today." + self._gate_note())
             self.continue_btn.hide()
             return
         due, n = waiting
@@ -335,6 +405,26 @@ class StudyPage(QWidget):
         self.ahead_link.show()
         wait_ms = max(int((due - self.session.clock()).total_seconds() * 1000), 0) + 500
         self.wait_timer.start(wait_ms)
+
+    def _gate_note(self) -> str:
+        """Script decks: what has to be learned before the next stage opens."""
+        gate = self.session.gate()
+        if gate is None:
+            return ""
+        corpus = self.session.cfg.corpus
+        names = script.stage_names(corpus)
+        stage = gate.open_stage
+        if gate.waiting:
+            what = names[gate.next_stage] if gate.next_stage else None
+            text = (f"{script.plural(corpus, stage, gate.waiting)} still to learn. "
+                    f"A {script.singular(corpus, stage)} is learned when you know it again on a "
+                    f"later day." + (f" Then the {what} open." if what else ""))
+        elif stage < 4:
+            text = (f"You have learned all the {names[stage]}. The {names[stage + 1]} "
+                    f"come in a later version of Vocab.")
+        else:
+            text = "You have learned all the stages."
+        return f'<br><br><span style="color:{C.muted}">{text}</span>'
 
     def study_ahead(self) -> None:
         """Skip the wait: words in learning that are due later today come now."""
@@ -362,11 +452,18 @@ class StudyPage(QWidget):
             status = f'<span style="color:{C.good};">✓ Correct{" (small typo)" if r.typo else ""}</span>'
         elif given:
             status = (f'<span style="color:{C.bad};">✗ Wrong</span>'
-                      f'<span style="color:{C.muted};"> · you wrote: {given}</span>')
+                      f'<span style="color:{C.muted};"> · you wrote: {self._typed_html(given)}</span>')
         else:
             status = f'<span style="color:{C.bad};">✗ No answer</span>'
         self._show_gloss(status)
         self._after_answer(outcome)
+
+    def _typed_html(self, given: str) -> str:
+        """What was typed, as shown; a transliteration in a font that has ḥ, ḇ, ʾ."""
+        if self.item.sp not in TRANSLITERATED:
+            return given
+        family = ", ".join(f"'{f}'" for f in self.syllable.font().families())
+        return f'<span style="font-family:{family};">{given}</span>'
 
     def reveal(self) -> None:
         if self.item is None or self.controls.currentIndex() != 1:
@@ -401,12 +498,15 @@ class StudyPage(QWidget):
         long = len(gloss) > 45                            # some Greek glosses are long
         above = f'<span style="font-size:12pt;">{status}</span><br>' if status else ""
         family = ", ".join(f"'{f}'" for f in text_font(item.language, 20).families())
+        # A transliteration (writing cards) in a font with ḥ, ḇ, ʾ.
+        latin = (" font-family:" + ", ".join(f"'{f}'" for f in self.syllable.font().families()) + ";"
+                 if item.sp in TRANSLITERATED else "")
         # The marks (U+200E) keep the Hebrew to the left of the gloss, whatever it starts with.
         self.feedback.setText(
             f'{above}&lrm;<span style="font-family:{family}; font-size:{28 if item.rtl else 24}pt;">'
             f'{html.escape(item.voc_lex_utf8)}</span>&lrm;'
             + ("<br>" if long else f'<span style="color:{C.muted}; font-size:20pt;"> – </span>')
-            + f'<span style="font-size:{15 if long else 20}pt;">{html.escape(gloss)}</span>')
+            + f'<span style="font-size:{15 if long else 20}pt;{latin}">{html.escape(gloss)}</span>')
 
     def _show_facts(self, outcome: Outcome | None = None) -> None:
         item = self.item
@@ -415,6 +515,9 @@ class StudyPage(QWidget):
             self.translation.setText(translation_html(*item.translation))
             self.translation.show()
         # One quiet line about the word and this form, one about what happens next.
+        if item.is_script:
+            self._show_script_facts(outcome)
+            return
         about = [POS_LABELS.get(item.sp, item.sp)]
         if item.language == "Greek":
             about.append(" ".join(GREEK_LABELS.get(v, v) for v in
@@ -428,6 +531,21 @@ class StudyPage(QWidget):
         lines = "<br>".join(" · ".join(part for part in line if part) for line in (about, after))
         self.facts.setText(f'<div style="color:{C.muted}; font-size:10pt; line-height:140%;">{lines}</div>')
         self.facts.setToolTip(f"Frequency rank {item.rank + 1}")
+        self._outcome = outcome
+        self._bring_into_view(self.feedback)
+
+    def _show_script_facts(self, outcome: Outcome | None) -> None:
+        """For a letter: how often it is read in the text, and when it comes again
+        (no gloss to edit)."""
+        item = self.item
+        where = "New Testament" if item.language == "Greek" else "Hebrew Bible"
+        about = [item.sp, f"{item.freq}× in the {where}"]
+        if item.sp == "syllable":
+            about.insert(1, script.unit_of(item.key)[1].names[0])     # the rule it trains
+        after = [f"next time in {interval_text(outcome.due)}"] if outcome is not None else []
+        lines = "<br>".join(" · ".join(line) for line in (about, after) if line)
+        self.facts.setText(f'<div style="color:{C.muted}; font-size:10pt; line-height:140%;">{lines}</div>')
+        self.facts.setToolTip("")
         self._outcome = outcome
         self._bring_into_view(self.feedback)
 

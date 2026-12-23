@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 from fsrs import State
 
 from . import decks as decks_mod
+from . import script
 from .decks import Deck, deck_cards
 from .session import DAY_ROLLOVER_HOUR, day_start
 from .store import Store, parse_ts, ts
@@ -39,20 +40,26 @@ def is_mature(last_review: str | None, due: str, tz: tzinfo | None = None) -> bo
     return interval_days(last_review, due, tz) >= MATURE_DAYS
 
 
-def _in_corpus(corpus: str | None, column: str = "lex_id") -> tuple[str, tuple]:
-    """SQL condition limiting cards (by lex_id) or reviews (by card_id) to a corpus."""
+def _in_corpus(corpus: str | None, column: str = "lex_id",
+               reading: bool = False) -> tuple[str, tuple]:
+    """SQL condition limiting cards (by lex_id) or reviews (by card_id) to a corpus's
+    words, or to all words. With `reading`, all cards: the reading cards (letters,
+    syllables) count as study in the overall figures (streak, reviews, forecast),
+    not as words; the figures of a corpus are its vocabulary only."""
     if corpus is None:
-        return "1", ()
-    lexemes = "SELECT lex_id FROM bhsa.lexemes WHERE corpus = ?"
+        cond, params = ("1", ()) if reading else (f"lex_id NOT LIKE '{script.PREFIX}%'", ())
+    else:
+        cond = "lex_id IN (SELECT lex_id FROM bhsa.lexemes WHERE corpus = ?)"
+        params = (corpus,)
     if column == "card_id":
-        return f"card_id IN (SELECT card_id FROM cards WHERE lex_id IN ({lexemes}))", (corpus,)
-    return f"lex_id IN ({lexemes})", (corpus,)
+        return (f"card_id IN (SELECT card_id FROM cards WHERE {cond})" if cond != "1" else "1"), params
+    return cond, params
 
 
 def _maturity(store: Store, tz: tzinfo | None = None,
-              corpus: str | None = None) -> dict[tuple[str, str], bool]:
+              corpus: str | None = None, reading: bool = False) -> dict[tuple[str, str], bool]:
     """(lex_id, stem) of every learned word (of a corpus, or all) -> mature?"""
-    where, params = _in_corpus(corpus)
+    where, params = _in_corpus(corpus, reading=reading)
     return {(r[0], r[1]): is_mature(r[2], r[3], tz) for r in store.con.execute(
         f"SELECT lex_id, stem, last_review, due FROM cards WHERE state = ? AND {where}",
         (int(State.Review), *params))}
@@ -82,12 +89,14 @@ def summary(store: Store, now: datetime | None = None, tz: tzinfo | None = None,
     learned = len(maturity)
     cards_where, cards_params = _in_corpus(corpus)
     reviews_where, reviews_params = _in_corpus(corpus, "card_id")
+    # Reviews of reading cards are study too: in the totals and the streak.
+    study_where, study_params = _in_corpus(corpus, "card_id", reading=True)
     learning = con.execute(f"SELECT COUNT(*) FROM cards WHERE state IN (1, 3) AND {cards_where}",
                            cards_params).fetchone()[0]
-    total = con.execute(f"SELECT COUNT(*) FROM reviews WHERE {reviews_where}",
-                        reviews_params).fetchone()[0]
-    today = con.execute(f"SELECT COUNT(*) FROM reviews WHERE reviewed_at >= ? AND {reviews_where}",
-                        (ts(day_start(now, tz)), *reviews_params)).fetchone()[0]
+    total = con.execute(f"SELECT COUNT(*) FROM reviews WHERE {study_where}",
+                        study_params).fetchone()[0]
+    today = con.execute(f"SELECT COUNT(*) FROM reviews WHERE reviewed_at >= ? AND {study_where}",
+                        (ts(day_start(now, tz)), *study_params)).fetchone()[0]
 
     # Retention over the last 30 days, split like Anki by the interval before the
     # review: a review is "mature" if the word had gone 21 days or more since its
@@ -112,7 +121,7 @@ def summary(store: Store, now: datetime | None = None, tz: tzinfo | None = None,
     def share(t):
         return t[1] / t[0] if t[0] else None
     days = {study_day(parse_ts(r[0]), tz) for r in con.execute(
-        f"SELECT reviewed_at FROM reviews WHERE {reviews_where}", reviews_params)}
+        f"SELECT reviewed_at FROM reviews WHERE {study_where}", study_params)}
     streak, day = 0, study_day(now, tz)
     if day not in days:
         day -= timedelta(days=1)          # not studied yet today: count up to yesterday
@@ -125,8 +134,9 @@ def summary(store: Store, now: datetime | None = None, tz: tzinfo | None = None,
 
 def reviews_per_day(store: Store, days: int = 30, now: datetime | None = None,
                     tz: tzinfo | None = None, *, corpus: str | None = None) -> list[tuple[date, int]]:
-    """Number of reviews on each of the last `days` study days, oldest first."""
-    where, params = _in_corpus(corpus, "card_id")
+    """Number of reviews on each of the last `days` study days, oldest first
+    (overall: reading cards included)."""
+    where, params = _in_corpus(corpus, "card_id", reading=True)
     now = now or datetime.now(timezone.utc)
     last = study_day(now, tz)
     first = last - timedelta(days=days - 1)
@@ -142,8 +152,9 @@ def reviews_per_day(store: Store, days: int = 30, now: datetime | None = None,
 
 def forecast(store: Store, days: int = 30, now: datetime | None = None,
              tz: tzinfo | None = None, *, corpus: str | None = None) -> list[tuple[date, int]]:
-    """Learned words falling due on each of the next `days` study days (overdue ones today)."""
-    where, params = _in_corpus(corpus)
+    """Learned cards falling due on each of the next `days` study days (overdue ones
+    today); overall, reading cards included."""
+    where, params = _in_corpus(corpus, reading=True)
     now = now or datetime.now(timezone.utc)
     today = study_day(now, tz)
     counts = {today + timedelta(days=i): 0 for i in range(days)}
@@ -276,9 +287,73 @@ class DeckProgress:
 
 def deck_progress(store: Store, deck: Deck, tz: tzinfo | None = None) -> DeckProgress:
     keys = deck_cards(store.con, deck.config)
-    maturity = _maturity(store, tz)
+    maturity = _maturity(store, tz, reading=True)       # (a reading deck's cards too)
     in_learning = {(r[0], r[1]) for r in store.con.execute(
         "SELECT lex_id, stem FROM cards WHERE state IN (1, 3)")}
     learned = [maturity[k] for k in map(tuple, keys) if k in maturity]
     learning = sum(1 for k in map(tuple, keys) if k in in_learning)
     return DeckProgress(deck.name, len(keys), len(learned), sum(learned), learning)
+
+
+@dataclass
+class StageProgress:
+    stage: int
+    name: str        # 'letters', 'simple syllables', …
+    total: int
+    learned: int     # young + mature
+    mature: int
+
+    @property
+    def young(self) -> int:
+        return self.learned - self.mature
+
+
+def reading_progress(store: Store, corpus: str, tz: tzinfo | None = None) -> list[StageProgress]:
+    """Learning to read a script: how many cards of each stage are learned, in
+    whatever reading deck (the cards are shared between decks)."""
+    keys = script.plan(store.con, corpus)
+    maturity = _maturity(store, tz, reading=True)
+    names = script.stage_names(corpus)
+    stages = []
+    for stage in sorted(names):
+        mine = [k for k in keys if script.stage_of(k) == stage]
+        learned = [maturity[tuple(k)] for k in mine if tuple(k) in maturity]
+        stages.append(StageProgress(stage, names[stage], len(mine), len(learned), sum(learned)))
+    return stages
+
+
+@dataclass
+class ReadingSummary:
+    stages: list[StageProgress]
+    learning: int            # reading cards in learning
+    reviews_30d: int         # reviews of reading cards in the last 30 days
+
+    @property
+    def started(self) -> bool:
+        return bool(self.learning or any(s.learned for s in self.stages))
+
+    @property
+    def total(self) -> int:
+        return sum(s.total for s in self.stages)
+
+    @property
+    def learned(self) -> int:
+        return sum(s.learned for s in self.stages)
+
+    @property
+    def mature(self) -> int:
+        return sum(s.mature for s in self.stages)
+
+
+def reading_summary(store: Store, corpus: str, now: datetime | None = None,
+                    tz: tzinfo | None = None) -> ReadingSummary:
+    """Learning to read a script, over all reading decks: for the statistics overview."""
+    now = now or datetime.now(timezone.utc)
+    prefix = f"{script.PREFIX}{script.LANGUAGE_CODE[corpus]}:%"
+    learning = store.con.execute(
+        "SELECT COUNT(*) FROM cards WHERE state IN (1, 3) AND lex_id LIKE ?", (prefix,)).fetchone()[0]
+    since = ts(day_start(now, tz) - timedelta(days=29))
+    reviews = store.con.execute(
+        "SELECT COUNT(*) FROM reviews WHERE reviewed_at >= ? AND card_id IN "
+        "(SELECT card_id FROM cards WHERE lex_id LIKE ?)", (since, prefix)).fetchone()[0]
+    return ReadingSummary(reading_progress(store, corpus, tz), learning, reviews)

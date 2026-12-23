@@ -449,23 +449,29 @@ def test_study_greek_left_to_right(app, store):
 
 def test_stats_overview_and_details(app, store):
     from fsrs import Rating
-    from PySide6.QtWidgets import QLabel
+    from PySide6.QtWidgets import QLabel, QPushButton
     from vocab.gui.app import MainWindow
+    win = MainWindow(store)
+    win.show_stats()
+    assert win.stats.cards == [] and win.stats.reading_cards == []     # nothing studied
+    assert "Nothing studied yet" in " ".join(l.text() for l in win.stats.body.findChildren(QLabel))
+
     greek = decks.create_deck(store, "NT", DeckConfig(corpus="n1904", plan_id="greek-frequency",
                                                       languages=["Greek"], new_per_day=2))
-    win = MainWindow(store)
     win.start_study(greek)
     win.study.session.rate(win.study.item, Rating.Easy)         # ὁ learned
     win.show_stats()
-    cards = {c.corpus: c for c in win.stats.cards}
-    assert set(cards) == {"bhsa", "n1904"}
-    hebrew_text = " ".join(l.text() for l in cards["bhsa"].findChildren(QLabel))
-    assert "Not started yet" in hebrew_text
-    greek_text = " ".join(l.text() for l in cards["n1904"].findChildren(QLabel))
+    # Only the languages studied, and only what of them: Greek vocabulary.
+    assert [c.corpus for c in win.stats.cards] == ["n1904"] and win.stats.reading_cards == []
+    labels = [l.text() for l in win.stats.body.findChildren(QLabel)]
+    assert "Greek" in labels and "Hebrew" not in labels
+    greek_card = win.stats.cards[0]
+    greek_text = " ".join(l.text() for l in greek_card.findChildren(QLabel))
+    assert "Vocabulary · Greek New Testament" in greek_text
     assert "of the text learned" in greek_text and "1 word learned" in greek_text and "1 deck" in greek_text
     # The overview has no per-book table; the details do.
-    assert "Genesis" not in " ".join(l.text() for l in win.stats.body.findChildren(QLabel))
-    cards["n1904"].details.click()
+    assert "Matthew" not in " ".join(labels)
+    greek_card.details.click()
     assert win.pages.currentWidget() is win.corpus_stats
     assert win.corpus_stats.title.text() == "Greek New Testament (Nestle 1904)"
     from PySide6.QtWidgets import QTableWidget
@@ -474,6 +480,23 @@ def test_stats_overview_and_details(app, store):
     assert tables[1].item(0, 0).text() == "NT"                   # only this text's decks
     win.corpus_stats.finished.emit()                              # ← Statistics
     assert win.pages.currentWidget() is win.stats
+
+    # Hebrew reading begun: Hebrew appears with its reading (no vocabulary), before Greek.
+    reading = decks.create_deck(store, "Letters", DeckConfig(kind="script", new_per_day=2))
+    win.start_study(reading)
+    win.study.session.rate(win.study.item, Rating.Easy)          # alef learned
+    win.show_stats()
+    assert [c.corpus for c in win.stats.reading_cards] == ["bhsa"]
+    assert [c.corpus for c in win.stats.cards] == ["n1904"]
+    card = win.stats.reading_cards[0]
+    text = " ".join(l.text() for l in card.findChildren(QLabel))
+    assert "Reading" in text and "1. Letters" in text and "1 of 28" in text
+    assert not card.findChildren(QPushButton)                     # complete as it is: no details
+    lay = win.stats.body_layout
+    order = [lay.itemAt(i).widget() for i in range(lay.count())]
+    texts = [w.text() if isinstance(w, QLabel) else w for w in order]
+    assert texts.index("Hebrew") < order.index(card) < texts.index("Greek") \
+        < order.index(win.stats.cards[0])
 
 
 def test_stats_per_corpus_engine(store):
@@ -864,3 +887,88 @@ def test_gloss_dialog_uses_the_font_of_the_study_page(app, store):
         word = next(w for w in GlossDialog(store, lex_id, "English").findChildren(QLabel)
                     if w.text() == lex["voc_lex_utf8"])
         assert word.font().families() == text_font(lex["language"], 24).families()
+
+
+def test_writing_card_with_letter_buttons(app, store):
+    """A writing card: a syllable coloured in its word, to transliterate; the special
+    letters can be typed with the buttons below the answer box, and only the exact
+    transliteration counts."""
+    from vocab.gui.app import MainWindow
+    deck = decks.create_deck(store, "bhsa", DeckConfig(kind="script", start_stage=3))
+    win = MainWindow(store)
+    win.start_study(deck)
+    page = win.study
+    item = page.item
+    assert item.sp == "syllable" and not page.syllable.isHidden() and not page.word.isHidden()
+    assert item.expected == [item.gloss] and item.voc_lex_utf8 in page.word.text()
+    keys = page.script_keys["Hebrew"]
+    assert not keys.isHidden()
+    # The special letters come from the buttons, the others from the keyboard.
+    for ch in item.gloss:
+        if ch in keys.buttons:
+            keys.buttons[ch].click()
+        else:
+            page.answer.insert(ch)
+    assert page.answer.text() == item.gloss
+    page._enter()
+    assert "Correct" in page.feedback.text()
+
+
+def test_reading_deck_in_editor_and_study(app, store):
+    from vocab.gui.app import MainWindow
+    from vocab.gui.deck_editor import DeckEditor
+    dlg = DeckEditor(store, None)
+    dlg.corpus.setCurrentIndex(dlg.corpus.findData("n1904"))
+    dlg.kind.setCurrentIndex(dlg.kind.findData("script"))
+    assert [dlg.tabs.tabText(i) for i in range(dlg.tabs.count())] == ["Study"]
+    # Only the stages that exist can be chosen.
+    stages = dlg.stage.model()
+    assert dlg.stage.currentData() == 1 and stages.rowCount() == 4
+    assert [stages.item(i).isEnabled() for i in range(4)] == [True, True, True, True]
+    cfg = dlg.config()
+    assert cfg.kind == "script" and cfg.start_stage == 1 and dlg.card_count() == 25 + 11 + 3 + 300
+    dlg.save()                                       # no name: a name is given
+    deck = decks.get_deck(store, "Greek letters")
+    assert deck is not None and deck.config == cfg
+    assert not DeckEditor(store, deck).kind.isEnabled()
+
+    win = MainWindow(store)
+    win.start_study(deck)
+    page = win.study
+    assert page.item.is_script and "letter" in page.answer.placeholderText()
+    assert page.lexeme_hint.isHidden() and page.clause.isHidden() and not page.word.isHidden()
+    assert page.word.text() == page.item.clause[0].form and not page.word.coloured_path().isEmpty()
+    page.answer.setText("nu")
+    page._enter()
+    assert "Correct" in page.feedback.text() and "nu · n" in page.feedback.text()
+    assert "Edit gloss" not in page.facts.text() and "New Testament" in page.facts.text()
+
+
+def test_script_word_colours_only_the_mark(app):
+    from vocab.gui.common import text_font
+    from PySide6.QtGui import QFontDatabase
+    from vocab.gui.common import HEBREW_FONTS
+    from vocab.gui.script_word import glyph_paths
+    has_hebrew_font = bool(set(HEBREW_FONTS) & set(QFontDatabase.families()))
+    # The whole letter, the hireq alone, a breathing alone (also on a capital).
+    for language, text, segments in (("Hebrew", "בִּי", [(0, 4, "")]),
+                                      ("Hebrew", "בִּי", [(0, 4, "\u05b4")]),
+                                      ("Greek", "ὁ", [(0, 1, "\u0314")]),
+                                      ("Greek", "Ἰη", [(0, 1, "\u0313")])):
+        plain, coloured, bounds = glyph_paths(text, text_font(language, 40), segments)
+        # (Without the fonts, as on CI, the glyphs are boxes; the split is still made.)
+        assert not coloured.isEmpty() and bounds.width() > 0
+        if text == "בִּי" and has_hebrew_font:
+            assert plain.isEmpty() != bool(segments[0][2])     # the bet is black only with marks
+
+    # A letter with two signs in one glyph (ἂ, Ἢ): only the one asked about is coloured.
+    from vocab.gui.common import GREEK_FONTS
+    from vocab.gui.script_word import _area
+    if set(GREEK_FONTS) & set(QFontDatabase.families()):
+        font = text_font("Greek", 40)
+        for text in ("ἂ", "Ἢ", "Ἦ"):
+            _, breathing, _ = glyph_paths(text, font, [(0, 1, "\u0313")])
+            _, accent, _ = glyph_paths(text, font, [(0, 1, "\u0300\u0342")])
+            _, both, _ = glyph_paths(text, font, [(0, 1, "\u0313\u0300\u0342")])
+            assert 0 < _area(breathing) < 0.8 * _area(both)
+            assert 0 < _area(accent) < 0.8 * _area(both)

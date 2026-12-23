@@ -197,7 +197,7 @@ class CorpusCard(QFrame):
         n_decks = sum(1 for d in decks.list_decks(store) if d.config.corpus == corpus)
         reviews_30 = sum(n for _, n in stats.reviews_per_day(store, 30, corpus=corpus))
 
-        title = QLabel(CORPORA[corpus])
+        title = QLabel(f"Vocabulary · {CORPORA[corpus]}")
         title.setObjectName("subtitle")
         self.details = QPushButton("Details ›")
         self.details.setToolTip(f"Detailed statistics for {CORPUS_TEXT[corpus]}")
@@ -211,6 +211,8 @@ class CorpusCard(QFrame):
         v.setContentsMargins(14, 10, 14, 12)
         v.addLayout(top)
         if s.learned + s.learning == 0:
+            self.details.setEnabled(False)
+            self.details.setToolTip("Nothing to show yet")
             note = QLabel("Not started yet. Make a deck with this text to begin.")
             note.setObjectName("muted")
             v.addWidget(note)
@@ -227,6 +229,47 @@ class CorpusCard(QFrame):
         figures.setObjectName("muted")
         figures.setWordWrap(True)
         v.addWidget(figures)
+
+
+class ReadingCard(QFrame):
+    """Learning to read one script: the cards learned in each stage, over all
+    reading decks. Complete as it is: no details page."""
+
+    def __init__(self, store: Store, corpus: str, summary, parent=None):
+        super().__init__(parent)
+        self.setObjectName("tile")
+        self.corpus = corpus
+        title = QLabel("Reading")
+        title.setObjectName("subtitle")
+
+        v = QVBoxLayout(self)
+        v.setContentsMargins(14, 10, 14, 12)
+        v.addWidget(title)
+        s = summary
+        self.share = QLabel(
+            f'<span style="font-size:18pt; font-weight:600;">{s.learned}</span> of {s.total} cards learned'
+            f' <span style="color:{C.muted};">· {s.mature} mature</span>')
+        v.addWidget(self.share)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(3)
+        for row, stage in enumerate(s.stages):
+            name = QLabel(f"{stage.stage}. {stage.name.capitalize()}")
+            grid.addWidget(name, row, 0)
+            grid.addWidget(StackedBar(stage.mature, stage.young, stage.total), row, 1)
+            count = QLabel(f"{stage.learned} of {stage.total}")
+            count.setObjectName("muted")
+            count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            grid.addWidget(count, row, 2)
+        grid.setColumnStretch(1, 1)
+        v.addLayout(grid)
+        figures = QLabel(f"{s.learning} in learning · {s.reviews_30d} reviews in the last 30 days")
+        figures.setObjectName("muted")
+        v.addWidget(figures)
+
+
+# The main statistics page is ordered by language: reading, then vocabulary.
+LANGUAGE_OF = {"bhsa": "Hebrew", "n1904": "Greek"}
 
 
 def page_header(title_text: str, back_text: str, on_back) -> tuple[QHBoxLayout, QLabel]:
@@ -277,7 +320,7 @@ def charts(lay: QVBoxLayout, store: Store, corpus: str | None = None) -> None:
     history = BarChart("reviews")
     history.set_data(stats.reviews_per_day(store, 30, corpus=corpus))
     lay.addWidget(history)
-    lay.addWidget(heading("Words due in the next 30 days"))
+    lay.addWidget(heading("Reviews due in the next 30 days"))
     fc = BarChart("words due")
     fc.set_data(stats.forecast(store, 30, corpus=corpus))
     lay.addWidget(fc)
@@ -293,16 +336,32 @@ class StatsPage(ScrollPage):
         super().__init__("Statistics", "← Decks", parent)
         self.store = store
         self.cards: list[CorpusCard] = []
+        self.reading_cards: list[ReadingCard] = []
 
     def refresh(self) -> None:
         lay = self.clear()
         lay.addWidget(overview_tiles(self.store))
 
-        lay.addWidget(heading("Your texts"))
-        self.cards = [CorpusCard(self.store, c, self.details_requested.emit)
-                      for c in corpora_in_database(self.store)]
-        for card in self.cards:
-            lay.addWidget(card)
+        # Each language studied, with what of it: learning to read, then the vocabulary.
+        # Languages not begun are left out, so the page stays short as languages are added.
+        self.cards, self.reading_cards = [], []
+        for corpus in corpora_in_database(self.store):
+            reading = stats.reading_summary(self.store, corpus)
+            words = stats.summary(self.store, corpus=corpus)
+            vocabulary = words.learned + words.learning > 0
+            if not (reading.started or vocabulary):
+                continue
+            lay.addWidget(heading(LANGUAGE_OF.get(corpus, CORPORA[corpus])))
+            if reading.started:
+                self.reading_cards.append(ReadingCard(self.store, corpus, reading))
+                lay.addWidget(self.reading_cards[-1])
+            if vocabulary:
+                self.cards.append(CorpusCard(self.store, corpus, self.details_requested.emit))
+                lay.addWidget(self.cards[-1])
+        if not (self.cards or self.reading_cards):
+            none = QLabel("Nothing studied yet. Make a deck to begin.")
+            none.setObjectName("muted")
+            lay.addWidget(none)
 
         charts(lay, self.store)
 
@@ -347,13 +406,13 @@ class CorpusStatsPage(ScrollPage):
                                       for b in books], unit="%"))
 
         lay.addWidget(heading("Decks"))
-        progress = [stats.deck_progress(self.store, d) for d in decks.list_decks(self.store)
-                    if d.config.corpus == corpus]
+        mine = [d for d in decks.list_decks(self.store) if d.config.corpus == corpus]
+        progress = [stats.deck_progress(self.store, d) for d in mine if d.config.kind != "script"]
         if progress:
             lay.addWidget(progress_table(["Deck", "Words learned", ""],
                                          [(p.name, p.mature, p.young, p.total) for p in progress]))
         else:
-            none = QLabel("No decks with this text yet.")
+            none = QLabel("No decks")
             none.setObjectName("muted")
             lay.addWidget(none)
 
