@@ -194,7 +194,8 @@ class CorpusCard(QFrame):
         self.corpus = corpus
         cov = stats.coverage_detail(store, corpus)
         s = stats.summary(store, corpus=corpus)
-        n_decks = sum(1 for d in decks.list_decks(store) if d.config.corpus == corpus)
+        n_decks = sum(1 for d in decks.list_decks(store)              # word decks: not reading
+                      if d.config.corpus == corpus and d.config.kind != "script")
         reviews_30 = sum(n for _, n in stats.reviews_per_day(store, 30, corpus=corpus))
 
         title = QLabel(f"Vocabulary · {CORPORA[corpus]}")
@@ -246,24 +247,31 @@ class ReadingCard(QFrame):
         v.setContentsMargins(14, 10, 14, 12)
         v.addWidget(title)
         s = summary
+        # Laid out like the vocabulary card: the share learned, bars, a line of figures.
+        def pct(n):
+            return 100 * n / s.total if s.total else 0.0
         self.share = QLabel(
-            f'<span style="font-size:18pt; font-weight:600;">{s.learned}</span> of {s.total} cards learned'
-            f' <span style="color:{C.muted};">· {s.mature} mature</span>')
+            f'<span style="font-size:18pt; font-weight:600;">{pct(s.learned):.1f}%</span>'
+            f' of the cards learned <span style="color:{C.muted};">· {pct(s.mature):.1f}% mature</span>')
         v.addWidget(self.share)
         grid = QGridLayout()
         grid.setHorizontalSpacing(10)
         grid.setVerticalSpacing(3)
         for row, stage in enumerate(s.stages):
             name = QLabel(f"{stage.stage}. {stage.name.capitalize()}")
+            name.setObjectName("muted")
+            bar = StackedBar(stage.mature, stage.young, stage.total)
+            tip = f"{stage.learned} of {stage.total} learned ({stage.mature} mature)"
+            name.setToolTip(tip)
+            bar.setToolTip(tip)
             grid.addWidget(name, row, 0)
-            grid.addWidget(StackedBar(stage.mature, stage.young, stage.total), row, 1)
-            count = QLabel(f"{stage.learned} of {stage.total}")
-            count.setObjectName("muted")
-            count.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            grid.addWidget(count, row, 2)
+            grid.addWidget(bar, row, 1)
         grid.setColumnStretch(1, 1)
         v.addLayout(grid)
-        figures = QLabel(f"{s.learning} in learning · {s.reviews_30d} reviews in the last 30 days")
+        cards = "1 card" if s.learned == 1 else f"{s.learned} cards"
+        figures = QLabel(f"{cards} learned ({s.mature} mature) · {s.learning} in learning · "
+                         f"{s.reviews_30d} reviews in the last 30 days")
+        figures.setWordWrap(True)
         figures.setObjectName("muted")
         v.addWidget(figures)
 

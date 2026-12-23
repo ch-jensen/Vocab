@@ -490,7 +490,8 @@ def test_stats_overview_and_details(app, store):
     assert [c.corpus for c in win.stats.cards] == ["n1904"]
     card = win.stats.reading_cards[0]
     text = " ".join(l.text() for l in card.findChildren(QLabel))
-    assert "Reading" in text and "1. Letters" in text and "1 of 28" in text
+    assert "Reading" in text and "1. Letters" in text and "of the cards learned" in text
+    assert "1 card learned (0 mature)" in text and "1 of 28" not in text   # counts: in tooltips
     assert not card.findChildren(QPushButton)                     # complete as it is: no details
     lay = win.stats.body_layout
     order = [lay.itemAt(i).widget() for i in range(lay.count())]
