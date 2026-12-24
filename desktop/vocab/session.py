@@ -32,7 +32,7 @@ from typing import Callable
 from fsrs import Card, Rating, Scheduler, State
 
 from .glosses import gloss_source
-from . import answers
+from . import answers, script
 from .decks import ALL_STEMS, RTL_LANGUAGES, CardKey, Deck, deck_cards, occurrences
 from .occurrences import choose_occurrence
 from .store import DAY_ROLLOVER_HOUR, Store, day_start, parse_ts, ts  # noqa: F401 (re-exported)
@@ -88,6 +88,14 @@ class StudyItem:
     noun_case: str = "NA"      # Greek nouns, adjectives, pronouns, participles
     # English text and the parts (start, end) that render the word; None if not shown.
     translation: tuple[str, list[tuple[int, int]]] | None = None
+    # Script decks: the part of the word (start, end) that is asked about.
+    part: tuple[int, int] | None = None
+    # ... and what of it to colour: (start, end, marks), see script.colour_segments.
+    segments: list[tuple[int, int, str]] | None = None
+
+    @property
+    def is_script(self) -> bool:
+        return script.is_script(self.key.lex_id)
 
     @property
     def rtl(self) -> bool:
@@ -189,6 +197,20 @@ class StudySession:
         return ts(day_start(today + timedelta(hours=12) - timedelta(days=self.cfg.max_interval - 1),
                             self.tz))
 
+    @property
+    def is_script(self) -> bool:
+        return self.cfg.kind == "script"
+
+    def gate(self) -> script.Gate | None:
+        """Script decks: which stages are open (see script.gate)."""
+        return script.gate(self.con, self.keys) if self.is_script else None
+
+    def _new_cutoff(self) -> int:
+        """New cards are taken from the first this many cards of the deck (in order):
+        in a script deck, those of the stages that are open."""
+        gate = self.gate()
+        return gate.cutoff if gate else len(self.keys)
+
     def counts(self) -> Counts:
         now = ts(self.clock())
         today = day_start(self.clock(), self.tz)
@@ -209,8 +231,9 @@ class StudySession:
                   "limit": self._limit_reached(today)}).fetchone()
         unseen = self.con.execute("""
             SELECT COUNT(*) FROM temp.deck_keys k
-            WHERE NOT EXISTS (SELECT 1 FROM cards c WHERE c.lex_id = k.lex_id AND c.stem = k.stem)
-            """).fetchone()[0]
+            WHERE k.ord < ?
+              AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.lex_id = k.lex_id AND c.stem = k.stem)
+            """, (self._new_cutoff(),)).fetchone()[0]
         return Counts(new=min(unseen, max(self.cfg.new_per_day - new_today, 0)),
                       learning=learning,
                       review=carried + min(review,
@@ -238,8 +261,9 @@ class StudySession:
     def _new_keys(self, limit: int) -> list[CardKey]:
         return [CardKey(r[0], r[1]) for r in self.con.execute("""
             SELECT k.lex_id, k.stem FROM temp.deck_keys k
-            WHERE NOT EXISTS (SELECT 1 FROM cards c WHERE c.lex_id = k.lex_id AND c.stem = k.stem)
-            ORDER BY k.ord LIMIT ?""", (limit,))]
+            WHERE k.ord < ?
+              AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.lex_id = k.lex_id AND c.stem = k.stem)
+            ORDER BY k.ord LIMIT ?""", (self._new_cutoff(), limit))]
 
     def _candidates(self) -> list[tuple[CardKey, sqlite3.Row | None]]:
         now = self.clock()
@@ -305,6 +329,8 @@ class StudySession:
             last_shown = {r[0]: r[1] for r in self.con.execute(
                 "SELECT node, MAX(reviewed_at) FROM reviews WHERE card_id = ? AND node IS NOT NULL "
                 "GROUP BY node", (card_id,))}
+        if script.is_script(key.lex_id):
+            return self._make_script_item(key, row, last_shown)
         node = choose_occurrence(occurrences(self.con, self.cfg, key), last_shown, self.rng)
         word = self.store.word(node)
         lex = self.store.lexeme(key.lex_id)
@@ -322,6 +348,37 @@ class StudySession:
             gloss=gloss, expected=answers.split_glosses(gloss),
             translation=self.store.translation(word) if self.cfg.show_translation else None,
         )
+
+    def _make_script_item(self, key: CardKey, row: sqlite3.Row | None,
+                          last_shown: dict[int, str]) -> StudyItem:
+        """A letter (or later: vowel, word) shown in a real word, highlighted."""
+        corpus, unit = script.unit_of(key)
+        examples = script.examples(self.con, key)
+        node = choose_occurrence(examples, last_shown, self.rng)
+        form = next(f for n, f in examples if n == node)
+        part = script.span(self.con, key, node)
+        if corpus == "bhsa" and unit.stage == 1:
+            form, part = script.plain_hebrew(form, part)      # letters: no vowels yet
+        word = self.store.word(node)
+        shown, gloss, expected = unit.shown, unit.answer, unit.accepted
+        segments = script.colour_segments(form, part, unit)
+        sp = unit.kind
+        if unit.transliterated:
+            # The syllable, coloured in its word, to transliterate: לָ → lā, כָּל־ → kol, exactly.
+            shown, sp = form[part[0]:part[1]], "syllable"
+            gloss = script.transliteration(corpus, form, part)
+            expected = [gloss]
+            if unit.kind == "word":
+                sp, segments = "word", []                # the whole word, nothing coloured
+        return StudyItem(
+            group=self.group_of(row), key=key, card_id=row["card_id"] if row else None,
+            is_new=row is None, node=node, clause=[ClauseWord(node, form, "", None)],
+            reference=self.store.reference(word["verse_id"]),
+            lex_utf8=shown, voc_lex_utf8=shown, sp=sp,
+            freq=script.frequency(self.con, key), rank=self.keys.index(key),
+            stem="NA", tense="NA", gloss=gloss, expected=expected,
+            language="Greek" if corpus == "n1904" else "Hebrew",
+            part=part, segments=segments)
 
     def preview(self, item: StudyItem) -> dict[Rating, datetime]:
         """When the card would next be due for each rating (nothing is saved)."""
@@ -343,7 +400,10 @@ class StudySession:
 
     def answer(self, item: StudyItem, text: str, duration_ms: int) -> Outcome:
         """Record a typed answer; the rating is derived from correctness and time."""
-        result = answers.check_answer(text, item.expected)
+        if item.is_script:
+            result = script.check_answer(item.key, text, item.expected)
+        else:
+            result = answers.check_answer(text, item.expected)
         rating = answers.rating_for(result, duration_ms, self.reference_ms(), item.is_new)
         return self._record(item, rating, duration_ms, "typed", text, result)
 

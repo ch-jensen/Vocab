@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComb
                                QRadioButton, QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget,
                                QVBoxLayout, QWidget, QFrame, QScrollArea)
 
-from .. import decks
+from .. import decks, script
 from ..decks import (CORPORA, CORPUS_LANGUAGES, Deck, DeckConfig, Passage, format_passages,
                      parse_passages, passages_by_book)
 from ..store import Store
@@ -242,6 +242,15 @@ class DeckEditor(QDialog):
             self.corpus.setToolTip("The text of an existing deck cannot be changed; "
                                    "make a new deck instead.")
         self.corpus.currentIndexChanged.connect(self._corpus_changed)
+        self.kind = QComboBox()
+        self.kind.addItem("Vocabulary", "vocabulary")
+        self.kind.addItem("Reading", "script")
+        self.kind.setCurrentIndex(max(self.kind.findData(cfg.kind), 0))
+        self.kind.setToolTip("A reading deck teaches the script, step by step: first the "
+                             "letters; vowels and words follow in later versions.")
+        if deck is not None:
+            self.kind.setEnabled(False)
+        self.kind.currentIndexChanged.connect(self._corpus_changed)
 
         self.count = QLabel()
         self.count.setObjectName("muted")
@@ -256,6 +265,7 @@ class DeckEditor(QDialog):
         form = QFormLayout()
         form.addRow("Name", self.name)
         form.addRow("Text", self.corpus)
+        form.addRow("Learn", self.kind)
         self.layout_ = QVBoxLayout(self)
         self.layout_.addLayout(form)
         self.tabs = QTabWidget()
@@ -275,7 +285,7 @@ class DeckEditor(QDialog):
         corpus = self.corpus.currentData()
         plan = next((p["plan_id"] for p in decks.plans(self.store) if p["corpus"] == corpus), None)
         gloss = self.gloss.currentText()
-        cfg = DeckConfig(corpus=corpus, plan_id=plan, languages=CORPUS_LANGUAGES[corpus],
+        cfg = DeckConfig(kind=self.kind.currentData(), corpus=corpus, plan_id=plan, languages=CORPUS_LANGUAGES[corpus],
                          gloss_language=gloss if gloss in self.store.gloss_languages(corpus) else "English",
                          new_per_day=self.new_per_day.value(),
                          max_reviews_per_day=self.max_reviews.value(),
@@ -461,6 +471,31 @@ class DeckEditor(QDialog):
         tabs.addTab(scrolled(words), "Words")
         tabs.addTab(scrolled(forms), "Forms")
         tabs.addTab(scrolled(study), "Study")
+        if cfg.kind == "script":
+            # Only what applies to letters: no word selection, forms or glosses.
+            tabs.removeTab(1)
+            tabs.removeTab(0)
+            for w in (self.gloss, self.split, self.general, self.show_lex, self.show_translation):
+                if sf.indexOf(w) >= 0:
+                    sf.setRowVisible(w, False)
+            self.mode.setItemText(0, "Type the name of the letter")
+            sf.labelForField(self.new_per_day).setText("New cards per day")
+            # The stage to start at; stages not made yet can't be chosen.
+            self.stage = QComboBox()
+            available = script.stages(cfg.corpus)
+            for n, name in script.stage_names(cfg.corpus).items():
+                self.stage.addItem(f"{n}. {name.capitalize()}" + ("" if n in available
+                                                                  else " (in a later version)"), n)
+                self.stage.model().item(n - 1).setEnabled(n in available)
+            self.stage.setCurrentIndex(max(self.stage.findData(cfg.start_stage), 0))
+            self.stage.currentIndexChanged.connect(self._changed)
+            note = QLabel("Students who already know a stage can start at a later one. Cards come "
+                          "in order of frequency; a stage opens when everything in the stage "
+                          "before it is learned (known again on a later day).")
+            note.setWordWrap(True)
+            note.setObjectName("muted")
+            sf.insertRow(0, "Start at stage", self.stage)
+            sf.insertRow(1, "", note)
         self.layout_.replaceWidget(self.tabs, tabs)
         self.tabs.setParent(None)
         self.tabs.deleteLater()
@@ -483,6 +518,15 @@ class DeckEditor(QDialog):
 
     def config(self) -> DeckConfig:
         corpus = self.corpus_id
+        if self.kind.currentData() == "script":
+            return DeckConfig(
+                kind="script", corpus=corpus, plan_id=None,
+                languages=list(CORPUS_LANGUAGES[corpus]),
+                new_per_day=self.new_per_day.value(), max_reviews_per_day=self.max_reviews.value(),
+                desired_retention=round(self.retention.value(), 2),
+                max_interval=self.max_interval.value() or None,
+                answer_mode=self.mode.currentData(), show_lexeme=False, show_translation=False,
+                start_stage=self.stage.currentData())
         greek = corpus == "n1904"
         plan_id = self.plan.currentData() if self.plan_radio.isChecked() else None
         if plan_id:
@@ -541,12 +585,15 @@ class DeckEditor(QDialog):
         if isinstance(result, Exception):
             self.count.setText(f'<span style="color:{C.bad}">Could not count the words: {result}</span>')
         else:
-            self.count.setText(f"{result} words in this deck")
+            noun = "cards" if self.kind.currentData() == "script" else "words"
+            self.count.setText(f"{result} {noun} in this deck")
 
     def save(self) -> None:
         name = self.name.text().strip()
         if not name:
-            if self.plan_radio.isChecked():
+            if self.kind.currentData() == "script":
+                name = "Greek letters" if self.corpus_id == "n1904" else "Hebrew letters"
+            elif self.plan_radio.isChecked():
                 name = self.plan.currentText().rsplit(" (", 1)[0]
             else:
                 QMessageBox.warning(self, "Name missing", "Please give the deck a name.")

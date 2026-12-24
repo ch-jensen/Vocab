@@ -196,6 +196,8 @@ def passages_by_book(passages: list[Passage] | None) -> dict[str, list[Range]]:
 
 @dataclass
 class DeckConfig:
+    kind: str = "vocabulary"              # 'vocabulary' | 'script' (reading the letters; see script.py)
+    start_stage: int = 1                  # script decks: the first stage studied (earlier ones are skipped)
     plan_id: str | None = None
     corpus: str = "bhsa"                  # 'bhsa' (Hebrew Bible) | 'n1904' (Greek NT)
     languages: list[str] = field(default_factory=lambda: ["Hebrew"])
@@ -247,6 +249,10 @@ class DeckConfig:
             raise ValueError(f"suffix must be any/with/without, not {self.suffix!r}")
         if self.corpus not in CORPORA:
             raise ValueError(f"unknown corpus {self.corpus!r}")
+        if self.kind not in ("vocabulary", "script"):
+            raise ValueError(f"kind must be vocabulary/script, not {self.kind!r}")
+        if not 1 <= self.start_stage <= 4:
+            raise ValueError(f"start_stage must be 1-4, not {self.start_stage!r}")
         if self.answer_mode not in ("typed", "self"):
             raise ValueError(f"answer_mode must be typed/self, not {self.answer_mode!r}")
         if not 0.5 <= self.desired_retention <= 0.99:
@@ -399,6 +405,9 @@ def deck_cards(con: sqlite3.Connection, cfg: DeckConfig) -> list[CardKey]:
     frequent stem first. Lexemes added by hand (include_lex) are always in the
     deck; lexemes with no askable occurrence never are.
     """
+    if cfg.kind == "script":
+        from . import script
+        return script.plan(con, cfg.corpus, cfg.start_stage)
     keys = _cached(con, _selection_key(cfg), lambda: _compute_cards(con, cfg))
     if cfg.gloss_language != "English":
         allowed = _glossed(con, cfg.gloss_language)

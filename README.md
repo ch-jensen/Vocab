@@ -102,15 +102,44 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
   Exodus 20:1–17, or the verbs in the piel).
   Optionally, each verbal stem can be learned as a separate word, or one general meaning can be
   used for all stems of a verb. Progress is shared between decks.
+* **Learning to read.** A *Reading* deck (choose *Learn: Reading* in a new deck) teaches the
+  Hebrew or Greek script in stages, each card shown in a real word from the text with the part
+  asked about coloured. Type its name (stage 1) or its transliteration (stages 2–4); the
+  sound is shown with the answer.
+  1. *Letters*: Hebrew words without vowels (shin and sin keep their dot); final forms are
+     named as such (*final mem*).
+  2. *Simple syllables*: a letter and a vowel (Hebrew: patah, qamets, … hireq yod, holem vav,
+     shureq, shewa, the hatefs; Greek: rough and smooth breathing, iota subscript, αι, ει, οι,
+     ου, αυ, ευ, ηυ, υι), to transliterate: לָ *lā*,
+     מִי *mî*, רוּ *rû*, ὁ *ho*, τοῦ *tou*. No reading rule applies to them yet: no dagesh, no
+     בגדכפת (the final forms are always soft: ךָ *ḵā*), no qamets that might be qamets hatuf, and no
+     word with a mappiq or a patah under a final ח or ע (furtive patah).
+  3. *Advanced syllables*: for each reading rule, a syllable in which it applies,
+     coloured in its word, to transliterate in the academic (SBL) style: כָּל־ *kol*, וַיֹּא
+     *wayyōʾ*, רוּחַ *rûaḥ*, ἄγγε *ange*, Μωϋ *Mōÿ*. Only the exact transliteration counts (ḇ is not
+     b, ā is not a); buttons below the answer box type the special letters. SBL marks no Greek
+     accents, so for Greek this is nasal gamma, diaeresis and elision. The Hebrew rules are
+     dagesh lene and forte, mappiq, vocal and silent shewa, qamets hatuf and furtive patah, asked
+     only where the points alone settle them.
+  4. *Words*: the 300 most frequent words of the Hebrew Bible or the New Testament, prefixes
+     included, to transliterate whole: וַיֹּאמֶר *wayyōʾmer*, הָאָרֶץ *hāʾāreṣ*, αὐτοῦ *autou*.
+     (Hebrew: only words whose transliteration the points settle.)
+
+  Cards come in order of frequency. A stage opens once everything in the stage before it is
+  learned, i.e. known again on a later day; students who know a stage can start at a later one.
 * **Sharing decks.** Export a deck to a `.vocabdeck` file and import it on another computer, or give
   it to your students (double-clicking the file imports it). The file contains the deck's settings
   and your own glosses for its words, but not your learning progress; on import, the recipient's
   own glosses are kept.
-* **Statistics.** An overview with a card for each text (Hebrew Bible, Greek New Testament) and
-  your overall progress: reviews over the last 30 days and words due in the next 30. *Details*
-  on a text's card shows how much of it you know, overall and for each book, progress per deck
-  and its own charts. As in Anki, learned words are split into *young* and *mature* (an interval
-  of 21 days or more), with retention for each.
+* **Statistics.** Your overall progress (study streak, reviews over the last 30 days and those
+  due in the next 30), and a card for each language you study (Hebrew, Greek) with a bar for
+  *Reading* and one for *Vocabulary* (how much of the text you know). *Details* has three
+  blocks: *Reading*, with the cards learned in each of the four stages, over all reading decks;
+  *Vocabulary*, with how much you know of each book and your progress per deck; and the
+  language's reviews over the last and next 30 days. As in Anki, learned
+  words are split into *young* and *mature* (an interval of 21 days or more), with retention
+  for each. Reading reviews count towards the streak and the overall charts; letters and
+  syllables are not counted as words learned.
 * **Daily reminder.** *File → Daily reminder…* shows a notification at a time you choose when
   you have words to review, even when Vocab is closed, and again every 3 hours (until 21:00)
   while words are still waiting; once you have studied, the reminders stop. If the computer is

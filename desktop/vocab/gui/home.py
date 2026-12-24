@@ -152,7 +152,8 @@ class DeckCard(QFrame):
         top.addWidget(self.pill)
         top.addStretch()
 
-        self.details = QLabel(f"{progress.total} words · {progress.learned} learned "
+        noun = "cards" if deck.config.kind == "script" else "words"
+        self.details = QLabel(f"{progress.total} {noun} · {progress.learned} learned "
                               f"({progress.mature} mature)")
         self.details.setObjectName("muted")
         bar = StackedBar(progress.mature, progress.young, progress.total)
