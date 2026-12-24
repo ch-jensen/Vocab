@@ -162,6 +162,12 @@ def test_stages_open_when_the_letters_are_learned(store):
     assert summary.learned == 0 and summary.reviews_total > 28 and summary.streak_days >= 1
     assert stats.summary(store, clock.now, UTC, corpus="bhsa").reviews_total == 0   # vocabulary only
     assert stats.summary(store, clock.now, UTC, corpus="n1904").reviews_total == 0
+    def reviews(**kw):
+        return sum(n for _, n in stats.reviews_per_day(store, 60, clock.now, UTC, **kw))
+    assert reviews(corpus="bhsa") == summary.reviews_total        # the language's study,
+    assert reviews(corpus="bhsa", reading=False) == 0             # or its vocabulary only
+    assert reviews(corpus="n1904") == 0
+    assert sum(n for _, n in stats.forecast(store, 60, clock.now, UTC, corpus="bhsa")) == 28
     assert sum(n for _, n in stats.reviews_per_day(store, 60, clock.now, UTC)) == summary.reviews_total
 
 

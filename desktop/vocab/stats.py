@@ -43,14 +43,17 @@ def is_mature(last_review: str | None, due: str, tz: tzinfo | None = None) -> bo
 def _in_corpus(corpus: str | None, column: str = "lex_id",
                reading: bool = False) -> tuple[str, tuple]:
     """SQL condition limiting cards (by lex_id) or reviews (by card_id) to a corpus's
-    words, or to all words. With `reading`, all cards: the reading cards (letters,
-    syllables) count as study in the overall figures (streak, reviews, forecast),
-    not as words; the figures of a corpus are its vocabulary only."""
+    words, or to all words. With `reading`, the reading cards (letters, syllables) of
+    its script too, or of all: they count as study (streak, reviews, forecast), not
+    as words."""
     if corpus is None:
         cond, params = ("1", ()) if reading else (f"lex_id NOT LIKE '{script.PREFIX}%'", ())
     else:
         cond = "lex_id IN (SELECT lex_id FROM bhsa.lexemes WHERE corpus = ?)"
         params = (corpus,)
+        if reading:
+            cond = f"({cond} OR lex_id LIKE ?)"
+            params = (corpus, f"{script.PREFIX}{script.LANGUAGE_CODE[corpus]}:%")
     if column == "card_id":
         return (f"card_id IN (SELECT card_id FROM cards WHERE {cond})" if cond != "1" else "1"), params
     return cond, params
@@ -78,6 +81,10 @@ class Summary:
     retention_mature: float | None
     streak_days: int              # consecutive study days up to today (or yesterday)
 
+    @property
+    def started(self) -> bool:
+        return self.learned + self.learning > 0
+
 
 def summary(store: Store, now: datetime | None = None, tz: tzinfo | None = None, *,
             corpus: str | None = None) -> Summary:
@@ -89,8 +96,9 @@ def summary(store: Store, now: datetime | None = None, tz: tzinfo | None = None,
     learned = len(maturity)
     cards_where, cards_params = _in_corpus(corpus)
     reviews_where, reviews_params = _in_corpus(corpus, "card_id")
-    # Reviews of reading cards are study too: in the totals and the streak.
-    study_where, study_params = _in_corpus(corpus, "card_id", reading=True)
+    # Reviews of reading cards are study too: in the overall totals and the streak
+    # (the figures of one corpus are its vocabulary only).
+    study_where, study_params = _in_corpus(corpus, "card_id", reading=corpus is None)
     learning = con.execute(f"SELECT COUNT(*) FROM cards WHERE state IN (1, 3) AND {cards_where}",
                            cards_params).fetchone()[0]
     total = con.execute(f"SELECT COUNT(*) FROM reviews WHERE {study_where}",
@@ -133,10 +141,11 @@ def summary(store: Store, now: datetime | None = None, tz: tzinfo | None = None,
 
 
 def reviews_per_day(store: Store, days: int = 30, now: datetime | None = None,
-                    tz: tzinfo | None = None, *, corpus: str | None = None) -> list[tuple[date, int]]:
-    """Number of reviews on each of the last `days` study days, oldest first
-    (overall: reading cards included)."""
-    where, params = _in_corpus(corpus, "card_id", reading=True)
+                    tz: tzinfo | None = None, *, corpus: str | None = None,
+                    reading: bool = True) -> list[tuple[date, int]]:
+    """Number of reviews on each of the last `days` study days, oldest first, with or
+    without those of reading cards."""
+    where, params = _in_corpus(corpus, "card_id", reading=reading)
     now = now or datetime.now(timezone.utc)
     last = study_day(now, tz)
     first = last - timedelta(days=days - 1)
@@ -152,8 +161,8 @@ def reviews_per_day(store: Store, days: int = 30, now: datetime | None = None,
 
 def forecast(store: Store, days: int = 30, now: datetime | None = None,
              tz: tzinfo | None = None, *, corpus: str | None = None) -> list[tuple[date, int]]:
-    """Learned cards falling due on each of the next `days` study days (overdue ones
-    today); overall, reading cards included."""
+    """Learned cards, reading cards included, falling due on each of the next `days`
+    study days (overdue ones today)."""
     where, params = _in_corpus(corpus, reading=True)
     now = now or datetime.now(timezone.utc)
     today = study_day(now, tz)

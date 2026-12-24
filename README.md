@@ -132,12 +132,14 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
   and your own glosses for its words, but not your learning progress; on import, the recipient's
   own glosses are kept.
 * **Statistics.** Your overall progress (study streak, reviews over the last 30 days and those
-  due in the next 30), then for each language you study (Hebrew, Greek): *Reading*, with the
-  cards learned in each of the four stages over all reading decks; and *Vocabulary*, how much of
-  the text you know. *Details* on the vocabulary shows how much you know of each book, progress
-  per deck and its own charts. As in Anki, learned words are split into *young* and *mature* (an
-  interval of 21 days or more), with retention for each. Reading reviews count towards the
-  streak and the overall charts; letters and syllables are not counted as words learned.
+  due in the next 30), and a card for each language you study (Hebrew, Greek) with a bar for
+  *Reading* and one for *Vocabulary* (how much of the text you know). *Details* has three
+  blocks: *Reading*, with the cards learned in each of the four stages, over all reading decks;
+  *Vocabulary*, with how much you know of each book and your progress per deck; and the
+  language's reviews over the last and next 30 days. As in Anki, learned
+  words are split into *young* and *mature* (an interval of 21 days or more), with retention
+  for each. Reading reviews count towards the streak and the overall charts; letters and
+  syllables are not counted as words learned.
 * **Daily reminder.** *File → Daily reminder…* shows a notification at a time you choose when
   you have words to review, even when Vocab is closed, and again every 3 hours (until 21:00)
   while words are still waiting; once you have studied, the reminders stop. If the computer is

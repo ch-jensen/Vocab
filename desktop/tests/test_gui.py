@@ -451,9 +451,10 @@ def test_stats_overview_and_details(app, store):
     from fsrs import Rating
     from PySide6.QtWidgets import QLabel, QPushButton
     from vocab.gui.app import MainWindow
+    from vocab.gui.charts import BarChart
     win = MainWindow(store)
     win.show_stats()
-    assert win.stats.cards == [] and win.stats.reading_cards == []     # nothing studied
+    assert win.stats.cards == []                                 # nothing studied
     assert "Nothing studied yet" in " ".join(l.text() for l in win.stats.body.findChildren(QLabel))
 
     greek = decks.create_deck(store, "NT", DeckConfig(corpus="n1904", plan_id="greek-frequency",
@@ -462,18 +463,22 @@ def test_stats_overview_and_details(app, store):
     win.study.session.rate(win.study.item, Rating.Easy)         # ὁ learned
     win.show_stats()
     # Only the languages studied, and only what of them: Greek vocabulary.
-    assert [c.corpus for c in win.stats.cards] == ["n1904"] and win.stats.reading_cards == []
+    assert [c.corpus for c in win.stats.cards] == ["n1904"]
     labels = [l.text() for l in win.stats.body.findChildren(QLabel)]
-    assert "Greek" in labels and "Hebrew" not in labels
+    assert "Hebrew" not in " ".join(labels)
     greek_card = win.stats.cards[0]
     greek_text = " ".join(l.text() for l in greek_card.findChildren(QLabel))
-    assert "Vocabulary · Greek New Testament" in greek_text
-    assert "of the text learned" in greek_text and "1 word learned" in greek_text and "1 deck" in greek_text
+    assert greek_card.vocabulary_bar is not None and greek_card.reading_bar is None
+    assert "Greek New Testament (Nestle 1904)" in greek_text     # the text beside the language
+    assert "Vocabulary" in greek_text and "Reading" not in greek_text
+    assert "of the Greek New Testament learned" in greek_text and "1 word learned" in greek_text and "1 deck" in greek_text
     # The overview has no per-book table; the details do.
     assert "Matthew" not in " ".join(labels)
     greek_card.details.click()
     assert win.pages.currentWidget() is win.corpus_stats
-    assert win.corpus_stats.title.text() == "Greek New Testament (Nestle 1904)"
+    title = win.corpus_stats.title.text()
+    assert title.startswith("Greek ") and "Greek New Testament (Nestle 1904)" in title
+    assert list(win.corpus_stats.blocks) == ["Vocabulary", "Last and next 30 days"]
     from PySide6.QtWidgets import QTableWidget
     tables = win.corpus_stats.body.findChildren(QTableWidget)
     assert tables[0].item(0, 0).text() == "Matthew" and tables[0].rowCount() == 27
@@ -481,23 +486,50 @@ def test_stats_overview_and_details(app, store):
     win.corpus_stats.finished.emit()                              # ← Statistics
     assert win.pages.currentWidget() is win.stats
 
-    # Hebrew reading begun: Hebrew appears with its reading (no vocabulary), before Greek.
+    # Hebrew reading begun: a card for Hebrew, before Greek, with one bar for reading.
     reading = decks.create_deck(store, "Letters", DeckConfig(kind="script", new_per_day=2))
     win.start_study(reading)
     win.study.session.rate(win.study.item, Rating.Easy)          # alef learned
     win.show_stats()
-    assert [c.corpus for c in win.stats.reading_cards] == ["bhsa"]
-    assert [c.corpus for c in win.stats.cards] == ["n1904"]
-    card = win.stats.reading_cards[0]
+    assert [c.corpus for c in win.stats.cards] == ["bhsa", "n1904"]
+    card = win.stats.cards[0]
+    assert card.reading_bar is not None and card.vocabulary_bar is None
     text = " ".join(l.text() for l in card.findChildren(QLabel))
-    assert "Reading" in text and "1. Letters" in text and "of the cards learned" in text
-    assert "1 card learned (0 mature)" in text and "1 of 28" not in text   # counts: in tooltips
-    assert not card.findChildren(QPushButton)                     # complete as it is: no details
-    lay = win.stats.body_layout
-    order = [lay.itemAt(i).widget() for i in range(lay.count())]
-    texts = [w.text() if isinstance(w, QLabel) else w for w in order]
-    assert texts.index("Hebrew") < order.index(card) < texts.index("Greek") \
-        < order.index(win.stats.cards[0])
+    assert "of the cards learned" in text and "1 card learned (0 mature)" in text
+    assert "Letters" not in text                                  # the stages: in the details
+
+    # The details: the four stages; no vocabulary, as none is begun.
+    def details():
+        card = win.stats.cards[0]
+        assert len(card.findChildren(QPushButton)) == 1          # one button for both
+        card.details.click()
+        return win.corpus_stats.body.findChildren(QTableWidget), list(win.corpus_stats.blocks)
+    tables, blocks = details()
+    assert len(tables) == 1 and tables[0].rowCount() == 4
+    assert tables[0].item(0, 0).text() == "1. Letters"
+    assert tables[0].columnCount() == 2                           # the numbers: on hover
+    assert tables[0].cellWidget(0, 1).toolTip() == "1 of 28 (0 mature)"
+    assert blocks == ["Reading", "Last and next 30 days"]
+
+    # Hebrew words too: both bars on one card, and the stages before the vocabulary.
+    words = decks.create_deck(store, "Words", DeckConfig(plan_id="hebrew-frequency", new_per_day=2))
+    win.start_study(words)
+    win.study.session.rate(win.study.item, Rating.Easy)
+    win.show_stats()
+    card = win.stats.cards[0]
+    assert len(win.stats.cards) == 2 and card.reading_bar is not None and card.vocabulary_bar is not None
+    assert "1 deck" in " ".join(l.text() for l in card.findChildren(QLabel))   # not the reading deck
+    tables, blocks = details()
+    assert [t.item(0, 0).text() for t in tables] == ["1. Letters", "Genesis", "Words"]
+    assert blocks == ["Reading", "Vocabulary", "Last and next 30 days"]
+    text = " ".join(l.text() for l in win.corpus_stats.blocks["Vocabulary"].findChildren(QLabel))
+    assert "1 word learned (0 mature) · 0 in learning · 1 deck · 1 reviews" in text
+    assert "study streak" not in text                             # a line like Reading's, no tiles
+    lay, frames = win.corpus_stats.body_layout, list(win.corpus_stats.blocks.values())
+    assert [lay.itemAt(i).widget() for i in range(lay.count()) if lay.itemAt(i).widget() in frames] == frames
+    # The 30 days count the reviews of the language, reading and vocabulary; not Greek.
+    history = win.corpus_stats.blocks["Last and next 30 days"].findChildren(BarChart)[0]
+    assert sum(n for _, n in history.data) == 2
 
 
 def test_stats_per_corpus_engine(store):
