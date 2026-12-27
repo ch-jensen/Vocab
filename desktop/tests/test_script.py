@@ -128,22 +128,16 @@ def test_stages_open_when_the_letters_are_learned(store):
     assert (gate.open_stage, gate.cutoff, gate.waiting, gate.next_stage) == (1, 28, 28, 2)
     assert s.counts().new == 28
 
-    # Learn every letter: answered right today, and again on a later day.
+    # Learn every letter: the next stage opens the same day, as soon as the last
+    # letter has left learning.
     for _ in range(200):
         item = s.next_item()
-        if item is None:
+        if item is None or script.stage_of(item.key) == 2:
             break
-        assert script.stage_of(item.key) == 1
+        assert s.gate().open_stage == 1
         s.rate(item, Rating.Good)
         clock.now += timedelta(minutes=10)
-    assert s.gate().waiting == 28          # graduated, but not yet known on a later day
-    for _ in range(40):
-        clock.now += timedelta(days=1)
-        s = session(store, None, clock)
-        while (item := s.next_item()) is not None and script.stage_of(item.key) == 1:
-            s.rate(item, Rating.Good)
-        if s.gate().waiting == 0 or item is not None:
-            break
+    assert clock.now.day == 2
     gate = s.gate()
     assert (gate.open_stage, gate.waiting, gate.next_stage) == (2, 15, 3)
     assert s.counts().new == 15                # simple syllables, not yet advanced ones
@@ -169,6 +163,13 @@ def test_stages_open_when_the_letters_are_learned(store):
     assert reviews(corpus="n1904") == 0
     assert sum(n for _, n in stats.forecast(store, 60, clock.now, UTC, corpus="bhsa")) == 28
     assert sum(n for _, n in stats.reviews_per_day(store, 60, clock.now, UTC)) == summary.reviews_total
+
+    # A letter forgotten later doesn't close the stage again.
+    later = Clock(clock.now + timedelta(days=30))
+    s2 = session(store, None, later)
+    forgotten = s2.next_item()
+    assert script.stage_of(forgotten.key) == 1 and s2.rate(forgotten, Rating.Again)
+    assert s2.gate().open_stage == 2
 
 
 @pytestmark_db
@@ -210,11 +211,15 @@ def test_simple_syllables_in_a_word():
     assert simple("bhsa", "לְמַעַן") == [("לְ", "shewa", "lə"), ("מַ", "patah", "ma"),
                                         ("עַ", "patah", "ʿa")]
     assert ("אֲ", "hatef-patah", "ʾă") in simple("bhsa", "אֲשֶׁר")
-    assert simple("bhsa", "חָכְמָה") == []      # חָ: qamets or qamets hatuf? מָה: qamets he
+    assert simple("bhsa", "חָכְמָה") == []      # חָ: qamets hatuf; מָה: qamets he
+    assert ("קָ", "qamets", "qā") not in simple("bhsa", script._as_in_text("וַיָּקָם"))    # wayyāqom
     assert not simple("bhsa", "הַזֶּה")                              # הַ before a dagesh forte, זֶּ
     assert simple("bhsa", "לְךָ") == [("לְ", "shewa", "lə"), ("ךָ", "qamets", "ḵā")]   # final forms
     # Words with a reading rule not learned yet are left out: furtive patah, mappiq.
     assert simple("bhsa", "רוּחַ") == simple("bhsa", "רֵעַ") == simple("bhsa", "לָהּ") == []
+    # So are words with a qamets hatuf, or a qamets that might be one, for every vowel.
+    for form in ("וַיָּקָם", "כָּל־", "אָהֳלֹו", "אָזְנֵיהֶם", "לְיָדְךָ", "קָדָשִׁים"):
+        assert simple("bhsa", script._as_in_text(form)) == []
     assert simple("bhsa", "רוּחַ אֵל") == []                        # also before a space
     assert simple("bhsa", "הוּא") == [("הוּ", "shureq", "hû")]
     assert [u.stage for _s, _e, u in script.units_in("bhsa", "יְרוּשָׁלִַם")] == [1] * 4   # letters only
@@ -223,7 +228,7 @@ def test_simple_syllables_in_a_word():
 
 @pytestmark_db
 def test_words_to_transliterate(store):
-    """Stage 4: the most frequent words, transliterated whole; forms read the same
+    """Stage 4: frequent words, transliterated whole; forms read the same
     are one card."""
     def words(corpus):
         return {script.unit_of(k)[1].shown: script.transliteration(
@@ -236,7 +241,7 @@ def test_words_to_transliterate(store):
     assert not [w for w in hebrew if "\u05b4\u05b7" in w or "\u05b4\u05b8" in w]   # יְרוּשָׁלִַם: a qere
     assert hebrew["מ\u05b9ש\u05c1\u05b6ה"] == "mōšeh" and hebrew["ה\u05b7ז\u05bc\u05b6ה"] == "hazzeh"   # final segol he: eh
     assert hebrew["א\u05b7ת\u05bc\u05b8ה"] == "ʾattâ"
-    assert greek["καὶ"] == "kai" and greek["αὐτοῦ"] == "autou" and greek["τῷ"] == "tǭ"
+    assert greek["καὶ"] == "kai" and greek["αὐτοῦ"] == "autou" and greek["αὐτῷ"] == "autǭ"
     assert "καί" not in greek and "Καὶ" not in greek             # the same word as καὶ
     # A word card: the whole word, nothing coloured, its transliteration exactly.
     s = session(store, DeckConfig(kind="script", start_stage=4), Clock(datetime(2026, 3, 2, 10, 0, tzinfo=UTC)))
@@ -282,7 +287,8 @@ def test_syllables_to_write():
     assert syllables("bhsa", "לָהּ") == {("mappiq", "לָהּ", "lāh")}
     assert ("dagesh-lene", "פָּט", "pāṭ") in syllables("bhsa", "מִשְׁפָּט")
     assert not syllables("bhsa", "מָה־")                 # mah-: no qamets hatuf
-    assert not [s for s in syllables("bhsa", "חָכְמָה") if "ā" in s[2] or "o" in s[2]]   # not sure
+    assert ("qamets-hatuf", "חָכְ", "ḥoḵ") in syllables("bhsa", "חָכְמָה")
+    assert not [s for s in syllables("bhsa", "הָיְתָה") if "ā" in s[2] or "o" in s[2]]   # not sure
     # SBL Greek: no accents, so only the rules that change the transliteration.
     assert syllables("n1904", "ἄγγελος") == {("gamma-nasal", "ἄγγε", "ange")}
     assert syllables("n1904", "δι’") == {("elision", "δι’", "di’")}
@@ -307,6 +313,60 @@ def test_written_syllables_are_checked_exactly():
     assert not right("wayyōʿ", "wayyōʾ")                     # ayin is not aleph
 
 
+def test_long_hireq_and_qibbuts_are_accepted():
+    def right(text, answer, corpus="bhsa"):
+        return script.written(corpus, text) == script.written(corpus, answer)
+    assert right("dāwīḏ", "dāwiḏ") and right("yəhôšūaʿ", "yəhôšuaʿ")
+    assert right("dāwi\u0304ḏ", "dāwiḏ") and right("dāwiḏ", "dāwiḏ")
+    assert not right("lī", "lî") and not right("hū", "hû")          # yod and vav: a circumflex
+    assert not right("dawiḏ", "dāwiḏ")                              # other vowels stay exact
+    assert not right("tī", "ti", "n1904")
+
+
+def test_words_of_stage_4_are_varied(store):
+    def words(corpus):
+        return [u[2:] for u in script.unit_data(store.con, corpus) if u.startswith(script.WORD_PREFIX)]
+
+    hebrew, greek = words("bhsa"), words("n1904")
+    assert len(hebrew) == len(greek) == script.WORDS
+    # The same consonants, or only another prefix: the most frequent form is enough.
+    for kept, left_out in (("אֶל־", "אַל־"), ("אֶת־", "וְאֶת־"), ("הָאָרֶץ", "אֶרֶץ"), ("הַמֶּלֶךְ", "מֶלֶךְ")):
+        assert script._as_in_text(kept) in hebrew and script._as_in_text(left_out) not in hebrew
+    # At most two forms of a word: אֱלֹהִים and אֱלֹהֵי, but not אֱלֹהֶיךָ, אֱלֹהֵינוּ, ...
+    assert sum(w.startswith("אֱלֹה") for w in hebrew) == 2
+    assert sum(w.startswith(("αὐτ", "αὑτ")) for w in greek) == 2
+    assert "הִוא" not in hebrew                       # read hîʾ
+    assert script._as_in_text("אַתָּה") in hebrew      # not like אֶת־: the final he counts
+
+
+def test_qamets_or_qamets_hatuf(store):
+    def read(form):
+        form = script._as_in_text(form)
+        reading = script._hebrew_reading(form, list(script._hebrew_rule_units(form)))[1]
+        return None if None in reading else "".join(reading)
+
+    assert read("כָּל־") == "kol" and read("זְכָר־") == "zəḵor"
+    assert read("הָעָם־") is None and read("יָם־") is None        # hāʿām, yām: not sure, not asked
+    assert read("וַי\u05bc\u05b8קָם") == "wayyāqom"
+    assert read("חָכְמָה") == "ḥoḵmâ" and read("הָיְתָה") is None    # (hāyəṯâ: only with its meteg)
+    assert read("הָ\u05bdיְתָה") == "hāyəṯâ"
+    assert read("אָהֳלֹו") == "ʾohŏlô" and read("וָאֳנִי") is None
+    assert read("חָנ\u05bc\u05b5נִי") is None and read("קָדָשִׁים") is None    # ḥonnēnî, qoḏāšîm
+
+    # Half of the words have a long qamets, with a meteg before the shewa; only this card shows one.
+    data = script.unit_data(store.con, "bhsa")
+    examples = data["write-qamets-hatuf"].examples
+    readings = [script.transliteration("bhsa", form, data["write-qamets-hatuf"].spans[node])
+                for node, form, _n in examples]
+    long = [r for (_node, form, _n), r in zip(examples, readings) if script.METEG in form]
+    assert len(examples) == 60 and len(long) == 30
+    assert all("ā" in r and r.endswith("ə") for r in long)
+    assert sum("o" in r for r in readings) == 30 and "hāyə" in long and "ḥoḵ" in readings
+    assert not any(script.METEG in form for unit_id, d in data.items() if unit_id != "write-qamets-hatuf"
+                   for _node, form, _n in d.examples)
+
+
+@pytestmark_db
 def test_greek_simple_syllables_in_a_word():
     assert simple("n1904", "εἰς") == [("εἰ", "ei", "ei"), ("εἰ", "smooth-breathing", "ei")]
     assert simple("n1904", "ὁ") == [("ὁ", "rough-breathing", "ho")]

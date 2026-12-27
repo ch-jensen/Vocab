@@ -112,21 +112,30 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
      shureq, shewa, the hatefs; Greek: rough and smooth breathing, iota subscript, αι, ει, οι,
      ου, αυ, ευ, ηυ, υι), to transliterate: לָ *lā*,
      מִי *mî*, רוּ *rû*, ὁ *ho*, τοῦ *tou*. No reading rule applies to them yet: no dagesh, no
-     בגדכפת (the final forms are always soft: ךָ *ḵā*), no qamets that might be qamets hatuf, and no
-     word with a mappiq or a patah under a final ח or ע (furtive patah).
+     בגדכפת (the final forms are always soft: ךָ *ḵā*), and no word with a qamets that is or might be
+     qamets hatuf, a mappiq, or a patah under a final ח or ע (furtive patah).
   3. *Advanced syllables*: for each reading rule, a syllable in which it applies,
      coloured in its word, to transliterate in the academic (SBL) style: כָּל־ *kol*, וַיֹּא
      *wayyōʾ*, רוּחַ *rûaḥ*, ἄγγε *ange*, Μωϋ *Mōÿ*. Only the exact transliteration counts (ḇ is not
-     b, ā is not a); buttons below the answer box type the special letters. SBL marks no Greek
+     b, ā is not a; but ī and ū are accepted for i and u); buttons below the answer box type the special letters, and so does
+     the plain letter followed by a sign key: `-` for a line (`a-` ā, `b-` ḇ), `.` for a dot (`h.` ḥ),
+     `+` for a circumflex or háček (`o+` ô, `s+` š), `,` for the hatefs (`a,` ă, `e,` ĕ), vocal shewa (`u,` ə),
+     ś (`s,`) and iota subscript (`o-,` ǭ), `:` for diaeresis (`i:` ï); `'` is ʾ and `c` is ʿ.
+     The keys are shown when the mouse is over a button, and under *Help → Keyboard shortcuts*. SBL marks no Greek
      accents, so for Greek this is nasal gamma, diaeresis and elision. The Hebrew rules are
      dagesh lene and forte, mappiq, vocal and silent shewa, qamets hatuf and furtive patah, asked
-     only where the points alone settle them.
-  4. *Words*: the 300 most frequent words of the Hebrew Bible or the New Testament, prefixes
-     included, to transliterate whole: וַיֹּאמֶר *wayyōʾmer*, הָאָרֶץ *hāʾāreṣ*, αὐτοῦ *autou*.
+     only where it is certain how the word is read. The card for qamets hatuf asks for both kinds of
+     qamets: long before a meteg and shewa (הָֽיְתָה *hāyə*), or hatuf (חָכְמָה *ḥoḵ*, וַיָּקָם *qom*, כָּל־ *kol*).
+  4. *Words*: 300 frequent words of the Hebrew Bible or the New Testament, prefixes included and
+     without near-identical forms, to transliterate whole: וַיֹּאמֶר *wayyōʾmer*, הָאָרֶץ *hāʾāreṣ*, αὐτοῦ *autou*.
      (Hebrew: only words whose transliteration the points settle.)
 
   Cards come in order of frequency. A stage opens once everything in the stage before it is
-  learned, i.e. known again on a later day; students who know a stage can start at a later one.
+  learned, i.e. has left learning, and the earlier cards keep coming back for review; students
+  who know a stage can start at a later one.
+
+  [The guide to the four stages](docs/reading.md) explains what each stage asks and the grammar it
+  requires, for Hebrew and Greek.
 * **Sharing decks.** Export a deck to a `.vocabdeck` file and import it on another computer, or give
   it to your students (double-clicking the file imports it). The file contains the deck's settings
   and your own glosses for its words, but not your learning progress; on import, the recipient's

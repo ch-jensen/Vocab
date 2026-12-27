@@ -947,6 +947,73 @@ def test_writing_card_with_letter_buttons(app, store):
     assert "Correct" in page.feedback.text()
 
 
+def test_sign_keys_type_every_special_letter():
+    from vocab.gui import script_keys as sk
+    for language, keys in (("Hebrew", sk.HEBREW_KEYS), ("Greek", sk.GREEK_KEYS)):
+        for sign, _name in filter(None, keys):
+            text = ""
+            for key in sk.keys_for(language, sign).split():
+                old, new = sk.typed(language, text, key) or ("", key)
+                text = text[:len(text) - len(old)] + new
+            assert text == sign, (language, sign)
+    assert sk.typed("Hebrew", "s", "=") == ("s", "š")          # + without Shift
+    assert sk.typed("Hebrew", "kol", "-") is None              # maqaf
+    assert sk.typed("Greek", "", "c") is None                  # χ is ch
+    assert sk.typed("Greek", "E", "-") == ("E", "Ē")
+
+
+def test_shortcuts_window(app, store):
+    from vocab.gui.app import MainWindow
+    from vocab.gui.script_keys import HEBREW_KEYS, ScriptKeys
+    from PySide6.QtGui import QAction
+    from PySide6.QtWidgets import QLineEdit
+    win = MainWindow(store)
+    next(a for a in win.findChildren(QAction) if a.text() == "&Keyboard shortcuts").trigger()
+    dlg = win.shortcuts
+    assert dlg.isVisible() and not dlg.isModal()               # may stay open while studying
+    studying, hebrew, greek = (dlg.tabs.widget(i).toPlainText() for i in range(3))
+    assert "Esc" in studying and "Again" in studying
+    assert all(key[0] in hebrew and key[1] in hebrew for key in HEBREW_KEYS if key)
+    assert "u ," in hebrew and "o - ," in greek
+    dlg.close()
+    # The keys of a button are shown on mouseover only.
+    keys = ScriptKeys("Hebrew", QLineEdit())
+    assert "u ," in keys.buttons["ə"].toolTip() and "vocal shewa" in keys.buttons["ə"].toolTip()
+    assert [w.text() for w in keys.findChildren(QLabel)] == ["consonants", "vowels"]
+
+
+def test_sign_keys_in_the_answer_box(app):
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QLineEdit
+    from vocab.gui.script_keys import ScriptKeys
+
+    def type_(language, text):
+        box = QLineEdit()
+        keys = ScriptKeys(language, box)
+        keys.show()
+        QTest.keyClicks(box, text)
+        return box, keys
+
+    for text, result in {"da-b-a-r": "dāḇār", "s+a-lo+m": "šālôm", "'a,s+er": "ʾăšer",
+                         "cal": "ʿal", "bu,re-'s+i+t-": "bərēʾšîṯ", "'e,lo-hi+m": "ʾĕlōhîm",
+                         "kol-": "kol-"}.items():
+        assert type_("Hebrew", text)[0].text() == result
+    assert type_("Greek", "to-,")[0].text() == "tǭ"
+    assert type_("Greek", "Mo-y:")[0].text() == "Mōÿ"
+    assert type_("Greek", "ch")[0].text() == "ch"
+    box, keys = type_("Hebrew", "ap-")
+    QTest.keyClick(box, Qt.Key_Backspace)                      # p̄ is two characters
+    assert box.text() == "a"
+    box.setText("dabar")
+    box.setCursorPosition(2)
+    QTest.keyClicks(box, "-")                                  # in the middle of a word
+    assert box.text() == "dābar" and box.cursorPosition() == 2
+    box.clear()
+    keys.hide()                                                # a letter's name: plain keys
+    QTest.keyClicks(box, "chet")
+    assert box.text() == "chet"
+
+
 def test_reading_deck_in_editor_and_study(app, store):
     from vocab.gui.app import MainWindow
     from vocab.gui.deck_editor import DeckEditor
