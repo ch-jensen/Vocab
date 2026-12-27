@@ -18,6 +18,7 @@ is needed, so no extra data is stored.
 from __future__ import annotations
 
 import math
+import re
 import sqlite3
 import unicodedata
 from collections import defaultdict
@@ -53,10 +54,6 @@ def plural(corpus: str, stage: int, n: int) -> str:
     if singular is None:
         return "1 card" if n == 1 else f"{n} cards"
     return f"1 {singular}" if n == 1 else f"{n} {name}"
-
-
-def singular(corpus: str, stage: int) -> str:
-    return _SINGULAR.get(_STAGES[corpus][stage], "card")
 
 
 @dataclass(frozen=True)
@@ -214,6 +211,7 @@ def _greek_signs() -> list[Unit]:
 
 
 MAQAF, QAMATS, PATAH, SHEWA = "\u05be", "\u05b8", "\u05b7", "\u05b0"
+METEG = "\u05bd"
 ACUTE, GRAVE, CIRCUMFLEX, APOSTROPHE = "\u0301", "\u0300", "\u0342", "\u2019"
 DIAERESIS = "\u0308"
 
@@ -236,7 +234,8 @@ def _hebrew_rules() -> list[Unit]:
         _rule("silent-shewa", CIRCLE + SHEWA, ["silent shewa", "silent sheva", "shewa nah",
                                               "sheva nach", "quiescent shewa", "resting shewa"],
               ["no vowel"], SHEWA),
-        _rule("qamets-hatuf", CIRCLE + QAMATS, ["qamets hatuf", "qamets ḥatuf", "qamets chatuf",
+        # (Its card asks for qamets and qamets hatuf in turn.)
+        _rule("qamets-hatuf", CIRCLE + QAMATS, ["qamets or qamets hatuf", "qamets hatuf", "qamets ḥatuf", "qamets chatuf",
                                                "qamats qatan", "qamets qatan", "short qamets"],
               ["o"], QAMATS),
         _rule("furtive-patah", "חַ", ["furtive patah", "patah furtive", "patah furtivum",
@@ -373,12 +372,14 @@ def _simple(letter: str, marks: str) -> bool:
 
 
 def _rule_in_word(form: str, letters, rules) -> bool:
-    """Whether a word shows a mappiq (לָהּ) or a patah under a final ח or ע,
-    perhaps furtive (רוּחַ): such words are left out of stage 2 altogether, not
+    """Whether a word shows a mappiq (לָהּ), a patah under a final ח or ע,
+    perhaps furtive (רוּחַ), or a qamets that is or might be hatuf (חָכְמָה): such words are left out of stage 2 altogether, not
     only the syllable, as they show a reading rule not learned yet."""
     if any(u.unit_id in ("mappiq", "furtive-patah") for _s, _e, u in rules):
         return True
     for n, (_start, end, letter, marks) in enumerate(letters):
+        if QAMATS in marks and _qamets(form, letters, n) != "ā":
+            return True
         word_end = n == len(letters) - 1 or not form[end:end + 1].strip()
         if word_end and letter in "חעה" and PATAH in marks:
             return True
@@ -461,6 +462,76 @@ def _greek_sign_units(units: list[Unit], form: str, reading=None):
         n = last + 1
 
 
+def _as_in_text(form: str) -> str:
+    """A form typed here, with the points in the order of the database: the dot of
+    shin or sin, dagesh, vowel."""
+    order = {SHIN_DOT: 0, SIN_DOT: 0, DAGESH: 1}
+    return re.sub("[\u05b0-\u05c7]+", lambda m: "".join(sorted(m[0], key=lambda ch: order.get(ch, 2)))
+                  if MAQAF not in m[0] else m[0], form)
+
+
+def _forms(text: str) -> frozenset[str]:
+    return frozenset(_as_in_text(form) for form in text.split())
+
+
+# Qamets (ā) or qamets hatuf (o)? The points alone don't tell: חָכְמָה is ḥoḵmâ, but
+# הָיְתָה hāyəṯâ. A meteg before a shewa settles it (הָֽיְתָה: ā), but is often not written.
+# So these are lists of forms, checked against the ETCBC phonetic transcription; a
+# qamets that neither a list nor a clear rule covers is not read (None).
+_HATUF_BEFORE_SHEWA = _forms("""
+    חָכְמָה חָכְמַת חָכְמָתֶךָ בְּחָכְמָה קָדְשֹׁו קָדְשִׁי קָדְשֶׁךָ קָדְשֵׁי קָרְבָּן קָרְבַּן קָרְבָּנֹו קָרְבָּנָם
+    אָזְנֹו אָזְנִי אָזְנָם אָזְנַיִם בְּאָזְנֵי יָרָבְעָם מָרְדֳּכַי עָמְרִי חָפְנִי גָּלְיָת עָתְנִיאֵל אָרְנָן
+    אָרְכֹּו רָחְבֹּו רָחְבָּהּ מָשְׁזָר לְאָכְלָה אָכְלֹו אָרְחֹות נָכְרִי נָכְרִיָּה הַנָּכְרִי עָנְיִי חָלְיֹו
+    חָפְשִׁי קָרְחָה אָמְנָם מָתְנַיִם מָתְנָיו עָרְפָּם עָרְלָתֹו צָרְעָה""")
+_HATUF_BEFORE_MAQAF = frozenset(w + MAQAF for w in _forms("""
+    חָק לְחָק וְחָק בְּרָב וְרָב בְּתָם עָז זְכָר אֱמָר דְּרָשׁ פְּסָל אֱזָר חֲתָר לֶאֱכָל לִכְרָת יַעֲבָר יַעֲמָד יַעֲזָר
+    יִשְׁמָר יִשְׁכָּן יִמְשָׁל יִזְכָּר יִפָּל תִּפָּל יָשָׁב וַיִּפְרָץ וַיִּכְרָת וַיִּמְרָד"""))
+# Before hatef qamets: stems in which it is a qamets hatuf (אָהֳלֹו ʾohŏlô). After a
+# prefix it may be the article (בָּאֳנִיֹּות), so other words are left out.
+_HATUF_BEFORE_HATEF = {"אהל", "נעמ", "פעל", "טהר", "צהר", "מחר"}
+# Stems with an o before a doubled letter (חָנֵּנִי ḥonnēnî), or in an open syllable
+# (קָדָשִׁים qoḏāšîm): not read.
+_UNCERTAIN_QAMETS = tuple(_forms("""
+    חָנּ עָזּ רָנּ אָנּ אָדּ טָנּ כָּסּ חָגּ סָלּ שָׁרּ כָרּ מָרּ אָמּ גָּזּ בָלּ קָדָשׁ קָּדָשׁ שָׁרָשׁ"""))
+_WAYYIQTOL = tuple(_forms("וַיָּ וַתָּ וַנָּ"))
+# Forms also written with a meteg, which is then shown: long ā, and a vocal shewa.
+_LONG_WITH_METEG = _forms("""
+    הָיְתָה וְהָיְתָה יָדְךָ אָמְרוּ וְאָמְרוּ אָמְרָה שָׁמְעוּ יָדְעוּ וְיָדְעוּ נָתְנוּ וְנָתְנוּ הָלְכוּ יָצְאוּ יָלְדָה
+    יָשְׁבוּ יָכְלוּ עָבְרוּ הָרְבִיעִי נָפְלוּ נָפְלָה מָלְאָה עָשְׂתָה לָקְחוּ עָזְבוּ אָכְלָה אָכְלוּ קָרְאוּ יָרְדוּ
+    וְשָׁמְרוּ שָׁמְרָה מָצְאוּ נָשְׂאוּ עָמְדוּ עָלְתָה חָטְאוּ גָּבְרוּ נָסְעוּ קָבְרוּ וּפָרְשׂוּ חָשְׁבוּ דָּבְקָה
+    זָכְרוּ זָכְרָה חָפְרוּ שָׁלְחָה וְשָׁפְטוּ זָרְחָה שָׂדְךָ בָטְחוּ אָבְדָה חָרְבוּ רָדְפוּ""")
+
+
+def _qamets(form: str, letters, n: int) -> str | None:
+    """How the qamets of letter n is read: 'ā', 'o' (qamets hatuf), or None where
+    that isn't certain."""
+    last = len(letters) - 1
+    if n == last:
+        return "ā"
+    start, _end, letter, marks = letters[n]
+    _s, after_end, after, after_marks = letters[n + 1]
+    if METEG in marks:
+        return "ā"
+    if SHEWA in after_marks and n + 1 < last:
+        return "o" if form in _HATUF_BEFORE_SHEWA else None
+    if "\u05b3" in after_marks:
+        stem = "".join(x[2] for x in letters[n:n + 3])
+        return "o" if stem in _HATUF_BEFORE_HATEF else None
+    if any(form.startswith(stem, start) for stem in _UNCERTAIN_QAMETS):
+        return None
+    if n + 1 == last and not _full_vowels(after_marks) and after not in "אהוי":
+        # The last syllable, closed: וַיָּקָם wayyāqom, כָּל־ kol.
+        if last == 3 and form.startswith(_WAYYIQTOL):
+            return "o"
+        maqaf = form.endswith(MAQAF)
+        kol = letter == "כ" and after == "ל"
+        if maqaf and (kol or form in _HATUF_BEFORE_MAQAF):
+            return "o"
+        if maqaf or kol:
+            return None                               # (הָעָם־ hāʿām, but זְכָר־ zəḵor)
+    return "ā"
+
+
 _BEGADKEFAT = "בגדכפת"
 _SHORT_VOWELS = {"\u05b7", "\u05b6", "\u05b4", "\u05bb"}    # patah, segol, hireq, qibbuts
 
@@ -472,8 +543,8 @@ def _full_vowels(marks: str) -> list[str]:
 
 def _hebrew_rule_units(form: str):
     """(start, end, unit) of the signs in a word that a reading rule decides, but
-    only where the rule is clear from the points alone (the accents and meteg are
-    not in the text shown, so e.g. a qamets before a shewa is left out)."""
+    only where it is clear which one applies (see also _qamets). The accents are not in
+    the text shown, and a meteg only where the card for qamets needs it."""
     by_id = {u.unit_id: u for u in RULES["bhsa"]}
     letters = list(_hebrew_graphemes(form))
     last = len(letters) - 1
@@ -493,21 +564,20 @@ def _hebrew_rule_units(form: str):
         # Shewa: vocal or silent, where the rule is clear.
         if SHEWA in marks:
             kind = None
-            if n == 0 or (before and SHEWA in before[3]) or (DAGESH in marks and before_vowels):
+            if n == 0 or (before and (SHEWA in before[3] or METEG in before[3])) or (DAGESH in marks and before_vowels):
                 kind = "vocal-shewa"         # at the start, second of two, or under a doubled letter
             elif n == last or (after and SHEWA in after[3]):
                 kind = "silent-shewa"        # at the end, or first of two
             elif n >= 2 and DAGESH not in marks and set(before_vowels) & _SHORT_VOWELS \
                     and not (after and after[2] == letter):
                 kind = "silent-shewa"        # after a short vowel: it closes the syllable
+            elif QAMATS in before[3] and _qamets(form, letters, n - 1) == "o":
+                kind = "silent-shewa"        # and so after a qamets hatuf (חָכְמָה)
             if kind:
                 yield start, end, by_id[kind]
-        # Qamets hatuf: in כָּל־ (a closed syllable before maqaf), or before hatef qamets.
-        if QAMATS in marks:
-            closed = (n == last - 1 and form.endswith(MAQAF) and after and not _full_vowels(after[3])
-                      and SHEWA not in after[3] and after[2] not in "אהוי")    # not מָה־, קְרָא־
-            if closed or (after and "\u05b3" in after[3]):
-                yield start, end, by_id["qamets-hatuf"]
+        # Qamets hatuf (חָכְמָה, כָּל־, וַיָּקָם), or a qamets whose meteg shows that it isn't.
+        if QAMATS in marks and (METEG in marks or _qamets(form, letters, n) == "o"):
+            yield start, end, by_id["qamets-hatuf"]
         # Furtive patah: under a final ח, ע or הּ after another vowel (רוּחַ).
         if n == last and n > 0 and letter in "חעה" and vowels == [PATAH] \
                 and (letter != "ה" or DAGESH in marks):
@@ -592,8 +662,7 @@ def _hebrew_reading(form: str, rules) -> tuple[list, list[str | None], list[tupl
             if m == SHEWA:
                 v = "ə" if "vocal-shewa" in found else "" if "silent-shewa" in found else None
             elif m == QAMATS:
-                ambiguous = after is not None and SHEWA in after[3] and n + 1 < last
-                v = "o" if "qamets-hatuf" in found else None if ambiguous else "ā"
+                v = _qamets(form, letters, n)
             else:
                 v = _HEBREW_VOWELS.get(m)
         cons.append(c)
@@ -649,7 +718,10 @@ def _hebrew_writing_units(units: list[Unit], form: str, rules, reading=None):
             first = s - 1                             # וַיֹּ: the doubling closes the syllable before
         if letters[syllables[first][0]][0] in forte and first:
             first -= 1
-        while letters[syllables[last][0]][0] in vocal and syllables[last][0] == syllables[last][1] \
+        long = rule.unit_id == "qamets-hatuf" and METEG in form[start:_end]
+        if long:
+            last = s + 1                              # הָֽיְ hāyə, as against חָכְ ḥoḵ
+        while not long and letters[syllables[last][0]][0] in vocal and syllables[last][0] == syllables[last][1] \
                 and last + 1 < len(syllables):
             last += 1                                 # בְּנֵי: a vocal shewa is read with what follows
         a, b = syllables[first][0], syllables[last][1]
@@ -765,7 +837,11 @@ def transliteration(corpus: str, form: str, part: tuple[int, int]) -> str:
 def units_in(corpus: str, form: str):
     """(start, end, unit) of each unit read in a word."""
     units = UNITS[corpus]
-    if corpus == "bhsa":
+    if corpus == "bhsa" and METEG in form:            # only for the card for qamets
+        rules = [r for r in _hebrew_rule_units(form) if r[2].unit_id in ("qamets-hatuf", "vocal-shewa")]
+        yield from (u for u in _hebrew_writing_units(units, form, rules)
+                    if u[2].unit_id == "write-qamets-hatuf")
+    elif corpus == "bhsa":
         for start, end, letter, marks in _hebrew_graphemes(form):
             unit = _hebrew_unit(units, letter, marks)
             if unit is not None:
@@ -794,15 +870,30 @@ def _two_vowels(form: str) -> bool:
 _VOWEL_SIGNS = frozenset(chr(c) for c in range(0x05B0, 0x05BC)) | {"\u05C7"}
 
 
-# Not read as written: the divine name (read Adonai).
+# Not read as written: the divine name (read Adonai), and הִוא for הִיא (hîʾ).
 NOT_AS_WRITTEN = {"hbo:JHWH/"}
+_HIW = "הִוא"
+
+
+def _with_meteg(full: str) -> str | None:
+    """A word with the meteg of its qamets before a shewa, if it is one of the
+    forms shown with it: הָֽיְתָה."""
+    form = strip_accents(full)
+    if form not in _LONG_WITH_METEG:
+        return None
+    letters, plain = list(_hebrew_graphemes(full)), list(_hebrew_graphemes(form))
+    n = next(i for i, x in enumerate(plain) if QAMATS in x[3] and SHEWA in plain[i + 1][3])
+    if METEG not in letters[n][3]:
+        return None
+    return form[:plain[n][1]] + METEG + form[plain[n][1]:]
 
 
 def written_words(con: sqlite3.Connection, corpus: str):
     """(first node, form) of each word as written, without cantillation marks.
     BHSA counts prefixes such as וְ and הַ as words of their own; here they are
     joined to the word they are written with (וְהָאָרֶץ). Words with a qere,
-    Aramaic and the divine name are left out."""
+    Aramaic and the divine name are left out. A form whose meteg shows how its
+    qamets is read is given a second time, with the meteg (see units_in)."""
     language = "hbo:" if corpus == "bhsa" else "grc:"
     rows = con.execute(
         "SELECT node, form_utf8, trailer_utf8, lex_id, qere_utf8 FROM bhsa.words "
@@ -814,12 +905,17 @@ def written_words(con: sqlite3.Connection, corpus: str):
             node0, parts, ok = node, [], True
         parts.append(form)
         ok = ok and qere is None and bool(form) and lex_id.startswith(language) \
-            and lex_id not in NOT_AS_WRITTEN
+            and lex_id not in NOT_AS_WRITTEN and strip_accents(form) != _HIW
         if trailer:                      # the written word ends here
             if trailer.startswith(MAQAF):
                 parts.append(MAQAF)          # כָּל־: the maqaf is part of how it is read
             if ok:
-                yield node0, strip_accents("".join(parts))
+                full = "".join(parts)
+                yield node0, strip_accents(full)
+                if METEG in full and "׃" not in trailer:    # (at the end of a verse it is a silluq)
+                    with_meteg = _with_meteg(full)
+                    if with_meteg:
+                        yield node0, with_meteg
             node0 = None
     if node0 is not None and ok:
         yield node0, strip_accents("".join(parts))
@@ -865,24 +961,63 @@ def unit_data(con: sqlite3.Connection, corpus: str) -> dict[str, UnitData]:
                 seen_syllables: set[str] = set()
                 rows = [r for r in rows if not (r[4][r[2]:r[3]] in seen_syllables
                                                 or seen_syllables.add(r[4][r[2]:r[3]]))]
+            if unit_id == "write-qamets-hatuf":       # as many long (הָֽיְתָה) as hatuf (חָכְמָה)
+                rows = [r for r in rows if METEG in r[4]][:EXAMPLES // 2] \
+                    + [r for r in rows if METEG not in r[4]][:EXAMPLES // 2]
             for n, node, start, end, form in rows[:EXAMPLES]:
                 data.examples.append((node, form, n))
                 data.spans[node] = (start, end)
-        result.update(_word_data(corpus, counts))
+        result.update(_word_data(con, corpus, counts))
         _data[key] = result
     return _data[key]
 
 
-def _word_data(corpus: str, counts: dict[str, list[int]]) -> dict[str, UnitData]:
+_FINAL_FORMS = str.maketrans("ךםןףץς", "כמנפצσ")
+FORMS_PER_WORD = 2       # stage 4: at most this many forms of the same dictionary word
+
+
+def _skeleton(corpus: str, form: str, texts=None, letters: int = 0) -> str:
+    """What words are compared by, to leave out near-identical ones. Hebrew: the
+    consonants of the last `letters` letters (the word without its prefixes), without
+    vowels, dagesh and the vowel letters vav and yod (דָּוִיד and דָוִד are the same);
+    a final he counts (אַתָּה is not אֶת). Greek: the letters without accents, breathings and iota subscript."""
+    if corpus == "bhsa":
+        out = "".join(letter + (SIN_DOT if SIN_DOT in marks else "")
+                      for (_s, _e, letter, marks), text in list(zip(_hebrew_graphemes(form), texts))[-letters:]
+                      if letter == "ה" or text and not (letter == "ו" and text == "û"))
+    else:
+        out = "".join(ch for ch in unicodedata.normalize("NFD", form.lower())
+                      if not unicodedata.combining(ch))
+    return out.translate(_FINAL_FORMS)
+
+
+def _main_word(con: sqlite3.Connection, node: int) -> tuple[str, int]:
+    """(lex_id, number of letters) of the last part of the written word that begins
+    at `node`: אֶרֶץ in בְּאֶרֶץ, without the prefixes."""
+    for form, trailer, lex_id in con.execute(
+            "SELECT form_utf8, trailer_utf8, lex_id FROM bhsa.words WHERE node >= ? ORDER BY node LIMIT 8",
+            (node,)):
+        if trailer:
+            break
+    return lex_id, sum(1 for _ in _hebrew_graphemes(form))
+
+
+def _word_data(con: sqlite3.Connection, corpus: str,
+               counts: dict[str, list[int]]) -> dict[str, UnitData]:
     """Stage 4: the WORDS most frequent words whose transliteration is certain from
     the points alone. Forms read the same (כָּל־ and כָּל, καί and καὶ) are one card,
-    shown as the most frequent of them."""
+    shown as the most frequent of them. For variety, only the most frequent is used of
+    words that differ just in vowels or prefixes (אֶל־ and אַל־, הָאָרֶץ and בְּאֶרֶץ),
+    and at most FORMS_PER_WORD forms of the same dictionary word."""
+    chosen: set[str] = set()                       # skeletons
+    forms: dict[str, int] = defaultdict(int)       # lex_id -> forms chosen
     by_reading: dict[str, list] = {}               # transliteration -> [form, node, n, total]
     for form, (node, n) in sorted(counts.items(), key=lambda kv: (-kv[1][1], kv[1][0])):
         if n < 2 or " " in form:
             continue                                  # names of two words (בֵּית לֶחֶם)
+        texts = None
         if corpus == "bhsa":
-            if _two_vowels(form):
+            if _two_vowels(form) or METEG in form:
                 continue
             _letters, texts, _s = _hebrew_reading(form, list(_hebrew_rule_units(form)))
             if not texts or any(t is None for t in texts):
@@ -890,6 +1025,12 @@ def _word_data(corpus: str, counts: dict[str, list[int]]) -> dict[str, UnitData]
         reading = transliteration(corpus, form, (0, len(form))).lower()
         entry = by_reading.get(reading)
         if entry is None:
+            lex_id, letters = _main_word(con, node)
+            skeleton = _skeleton(corpus, form, texts, letters)
+            if skeleton in chosen or forms[lex_id] == FORMS_PER_WORD:
+                continue
+            chosen.add(skeleton)
+            forms[lex_id] += 1
             by_reading[reading] = [form, node, n, n]
             if len(by_reading) == WORDS:
                 break
@@ -923,6 +1064,8 @@ def examples(con: sqlite3.Connection, key: CardKey) -> list[tuple[int, str]]:
     corpus, unit = unit_of(key)
     out = []
     for node, form, n in unit_data(con, corpus)[unit.unit_id].examples:
+        if unit.unit_id == "write-qamets-hatuf":
+            n = 1                                     # each form alike, not mostly כָּל־
         out += [(node, form)] * max(1, round(math.sqrt(n) / 4))
     return out
 
@@ -960,12 +1103,15 @@ def frequency(con: sqlite3.Connection, key: CardKey) -> int:
 # Other ways to type the signs of a transliteration.
 _TYPED = {"bhsa": {"'": "ʾ", "’": "ʾ", "ʼ": "ʾ", "‘": "ʿ", "`": "ʿ", "ʻ": "ʿ", "ǝ": "ə"},
           "n1904": {"'": "’", "ʼ": "’", "ʾ": "’"}}
+# SBL writes a long hireq or qibbuts ī, ū (dāwīḏ). The sign doesn't show the length, so
+# the answers have i and u, but ī and ū are right too.
+_LENGTH_NOT_SHOWN = {"i\u0304": "i", "u\u0304": "u"}
 
 
 def written(corpus: str, text: str) -> str:
     """A transliteration as compared: small letters, the signs of a letter in a
     fixed order, without a hyphen at the end (maqaf), the usual stand-ins for ʾ,
-    ʿ and ə."""
+    ʿ and ə, and in Hebrew i and u for ī and ū."""
     text = text.strip().lower().rstrip("-" + MAQAF).strip()
     for typed, sign in _TYPED[corpus].items():
         text = text.replace(typed, sign)
@@ -975,6 +1121,8 @@ def written(corpus: str, text: str) -> str:
             out[-1] += ch
         else:
             out.append(ch)
+    if corpus == "bhsa":
+        out = [_LENGTH_NOT_SHOWN.get(c, c) for c in out]
     return "".join(c[0] + "".join(sorted(c[1:])) for c in out)
 
 
@@ -1002,16 +1150,15 @@ def stage_of(key: CardKey) -> int:
 
 
 def learned(con: sqlite3.Connection, keys: list[CardKey]) -> set[CardKey]:
-    """The cards that have been learned: answered right (Hard, Good or Easy) at a
-    review after they left learning, i.e. on a later day. Once learned, a card
-    stays learned here even if it is forgotten later, so a stage that has opened
-    stays open."""
+    """The cards that have been learned: those that have left learning and are now
+    reviewed (as in the statistics). A card forgotten later counts as learned here
+    all the same, so a stage that has opened stays open."""
     if not keys:
         return set()
     marks = ",".join("?" * len(keys))
     return {CardKey(r[0], r[1]) for r in con.execute(f"""
-        SELECT DISTINCT c.lex_id, c.stem FROM cards c JOIN reviews r ON r.card_id = c.card_id
-        WHERE c.lex_id IN ({marks}) AND c.stem = ? AND r.state_before = 2 AND r.rating > 1""",
+        SELECT lex_id, stem FROM cards
+        WHERE lex_id IN ({marks}) AND stem = ? AND state IN (2, 3)""",
         [*(k.lex_id for k in keys), ALL_STEMS])}
 
 

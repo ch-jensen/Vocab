@@ -21,6 +21,7 @@ from ..store import APP_ROOT, Store
 from .about import AboutDialog
 from .home import HomePage
 from .reminder_dialog import ReminderDialog
+from .shortcuts import ShortcutsDialog
 from .stats_page import CorpusStatsPage, StatsPage
 from .study import StudyPage
 
@@ -105,12 +106,20 @@ class MainWindow(QMainWindow):
             appearance.addAction(action)
             self.appearance_actions[value] = action
         help_menu = self.menuBar().addMenu("&Help")
+        shortcuts = QAction("&Keyboard shortcuts", self)
+        shortcuts.triggered.connect(self.show_shortcuts)
+        help_menu.addAction(shortcuts)
         about = QAction("&About Vocab", self)
         about.setMenuRole(QAction.AboutRole)          # macOS: in the application menu
         about.triggered.connect(lambda: AboutDialog(self).exec())
         help_menu.addAction(about)
 
         self.show_home()
+
+    def show_shortcuts(self) -> None:
+        """The shortcuts, in a window that can stay open while studying."""
+        self.shortcuts = ShortcutsDialog(self)          # (anew: in the colours in use)
+        self.shortcuts.show()
 
     def show_home(self) -> None:
         self.home.refresh()

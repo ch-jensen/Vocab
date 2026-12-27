@@ -416,9 +416,8 @@ class StudyPage(QWidget):
         stage = gate.open_stage
         if gate.waiting:
             what = names[gate.next_stage] if gate.next_stage else None
-            text = (f"{script.plural(corpus, stage, gate.waiting)} still to learn. "
-                    f"A {script.singular(corpus, stage)} is learned when you know it again on a "
-                    f"later day." + (f" Then the {what} open." if what else ""))
+            text = (f"{script.plural(corpus, stage, gate.waiting)} still to learn."
+                    + (f" Then the {what} open." if what else ""))
         elif stage < 4:
             text = (f"You have learned all the {names[stage]}. The {names[stage + 1]} "
                     f"come in a later version of Vocab.")

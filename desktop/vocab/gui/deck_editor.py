@@ -491,7 +491,7 @@ class DeckEditor(QDialog):
             self.stage.currentIndexChanged.connect(self._changed)
             note = QLabel("Students who already know a stage can start at a later one. Cards come "
                           "in order of frequency; a stage opens when everything in the stage "
-                          "before it is learned (known again on a later day).")
+                          "before it is learned; its cards keep coming back for review.")
             note.setWordWrap(True)
             note.setObjectName("muted")
             sf.insertRow(0, "Start at stage", self.stage)
