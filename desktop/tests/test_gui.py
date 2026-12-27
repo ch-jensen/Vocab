@@ -1072,3 +1072,75 @@ def test_script_word_colours_only_the_mark(app):
             _, both, _ = glyph_paths(text, font, [(0, 1, "\u0313\u0300\u0342")])
             assert 0 < _area(breathing) < 0.8 * _area(both)
             assert 0 < _area(accent) < 0.8 * _area(both)
+
+
+def test_ask_ai_after_an_answer(app, store, monkeypatch):
+    from PySide6.QtGui import QDesktopServices, QGuiApplication
+    from vocab.gui.app import MainWindow
+    opened = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(url.toString()) or True)
+    deck = decks.create_deck(store, "Verbs", DeckConfig(pos=["verb"], rank_max=40))
+    win = MainWindow(store)
+    win.start_study(deck)
+    page = win.study
+    assert page.ask_btn.isHidden()                       # not before the answer
+    page.answer.setText("run")
+    page._enter()
+    assert not page.ask_btn.isHidden() and page.controls.currentIndex() == 3
+    assert page.ask_btn.text() == "Explain this card" and not page.ask_btn.icon().isNull()
+    asked = []
+    monkeypatch.setattr(page.ask_btn, "showMenu", lambda: asked.append(1))
+    page.ask_btn.click()                                 # the first time: which chat?
+    assert asked and not opened
+    page.chat_actions["chatgpt"].trigger()
+    assert opened == ["https://chatgpt.com/"] and "Paste it in ChatGPT," in page.ask_note.text()
+    text = QGuiApplication.clipboard().text()
+    assert "I wrote: run (wrong)" in text and "verb, qal" in text and page.item.voc_lex_utf8 in text
+    page.ask_btn.click()                                 # remembered
+    assert len(opened) == 2
+    page.chat_actions["copy"].trigger()                  # only copies
+    assert len(opened) == 2 and "copied" in page.ask_note.text()
+    page._enter()                                        # the next card starts afresh
+    assert page.ask_btn.isHidden() and page.ask_note.text() == ""
+
+
+def test_ask_ai_when_rating_yourself(app, store):
+    from PySide6.QtGui import QGuiApplication
+    from vocab.gui.app import MainWindow
+    store.set_meta("ai_chat", "copy")
+    deck = decks.create_deck(store, "Self", DeckConfig(plan_id="hebrew-frequency", answer_mode="self"))
+    win = MainWindow(store)
+    win.start_study(deck)
+    page = win.study
+    assert page.ask_btn.isHidden()
+    page.reveal()
+    page.ask_btn.click()
+    text = QGuiApplication.clipboard().text()
+    assert "Lexeme:" in text and "I wrote" not in text and "didn't know" not in text
+    assert page.controls.currentIndex() == 2             # still to be rated
+
+
+def test_ask_ai_questions(store):
+    from vocab.gui.ask_ai import parsing, question
+    from vocab.session import StudySession
+
+    def ask(cfg, answer):
+        session = StudySession(store, decks.create_deck(store, f"{cfg.kind} {cfg.corpus} {cfg.start_stage}", cfg))
+        item = session.next_item()
+        return item, question(store, item, answer, session.answer(item, answer, 3000).result,
+                              cfg.gloss_language)
+
+    item, text = ask(DeckConfig(kind="script", start_stage=2), "x")
+    assert f"The correct answer is: {item.gloss}" in text and "ḇ ḡ ḏ ḵ p̄ ṯ" in text
+    assert "which reading rule I missed" in text
+    item, text = ask(DeckConfig(kind="script", start_stage=4), "")
+    assert "I didn't know the answer." in text and "sign by sign" in text
+    _, text = ask(DeckConfig(kind="script", corpus="n1904"), "zeta")
+    assert "New Testament Greek" in text and "tell it from the one I named" in text
+    _, text = ask(DeckConfig(pos=["subs"], gloss_language="Danish"), "x")
+    assert "Please answer in Danish." in text
+    # Genesis 1:1 bara, and a Greek participle.
+    assert parsing(store.word(3)) == "verb, qal, qatal (perfect), 3rd person, masculine, singular"
+    node = store.con.execute("SELECT node FROM bhsa.words WHERE mood = 'participle' AND tense = 'aorist' "
+                             "AND voice = 'passive' ORDER BY node LIMIT 1").fetchone()[0]
+    assert parsing(store.word(node)).startswith("verb, aorist, passive, participle, ")

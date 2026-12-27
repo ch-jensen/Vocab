@@ -104,6 +104,10 @@ QToolButton#more { border: none; border-radius: 6px; color: $more; font-size: 18
                    padding: 0px 6px 4px 6px; }
 QToolButton#more:hover { background: $hover; color: $text; }
 QToolButton#more::menu-indicator { image: none; width: 0px; }
+QToolButton#askAi { background: $surface; color: $text; border: 1px solid $border_strong;
+                    border-radius: 16px; padding: 6px 30px 6px 12px; }
+QToolButton#askAi:hover { border-color: $accent; background: $accent_soft; }
+QToolButton#askAi::menu-button { border: none; width: 26px; }
 QMenu { background: $surface; color: $text; border: 1px solid $border; border-radius: 8px;
         padding: 4px; }
 QMenu::item { padding: 6px 22px 6px 14px; border-radius: 5px; }

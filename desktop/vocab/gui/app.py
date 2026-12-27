@@ -15,11 +15,12 @@ from PySide6.QtWidgets import (QApplication, QFileDialog, QInputDialog, QMainWin
                                QStackedWidget)
 
 from .. import __version__
-from .. import glosses, reminder
+from .. import ai, glosses, reminder
 from . import theme
 from ..store import APP_ROOT, Store
 from .about import AboutDialog
 from .home import HomePage
+from .ai_chat import AiSettings
 from .reminder_dialog import ReminderDialog
 from .shortcuts import ShortcutsDialog
 from .stats_page import CorpusStatsPage, StatsPage
@@ -85,6 +86,10 @@ class MainWindow(QMainWindow):
         remind.setToolTip("A notification when you have words to review, even when Vocab is closed.")
         remind.triggered.connect(lambda: ReminderDialog(self.store, self).exec())
         file_menu.addAction(remind)
+        chat = QAction("AI &chat settings…", self)
+        chat.setMenuRole(QAction.NoRole)              # macOS would move "settings" to the application menu
+        chat.triggered.connect(lambda: AiSettings(self.store, self).exec())
+        file_menu.addAction(chat)
         file_menu.addSeparator()
         quit_action = QAction("&Quit", self)
         quit_action.setShortcut(QKeySequence.Quit)
@@ -260,6 +265,22 @@ def main(argv=None) -> int:
     return code
 
 
+def _ai_libraries() -> str:
+    """That the libraries of the AI chat are all there: asking a server that isn't
+    must fail for that reason. Sends nothing and touches no key."""
+    import keyring
+    for provider in ai.PROVIDERS:
+        ai.BASE_URLS[provider] = "http://127.0.0.1:9"
+        try:
+            list(ai.stream(provider, "test", "test", [{"role": "user", "content": "test"}]))
+        except ai.AiError as e:
+            assert "No connection" in str(e), e
+    ai.BASE_URLS.clear()
+    store = keyring.get_keyring()
+    assert store.priority > 0, f"no password store: {store}"
+    return f"{', '.join(ai.PROVIDERS)}; keys in {store.name}"
+
+
 def self_test(app: QApplication, report: str, bhsa_db: str | None) -> int:
     """Exercise the main parts without showing a window; write OK or the error to `report`.
 
@@ -302,6 +323,7 @@ def self_test(app: QApplication, report: str, bhsa_db: str | None) -> int:
             lines.append("fonts " + ", ".join(f for f in ("SBL Hebrew", "Ezra SIL") if f in families))
             assert "Ezra SIL" in families, "bundled font not loaded"
             lines.append(f"bhsa {store.bhsa_db}")
+            lines.append("ai " + _ai_libraries())
             window.close()
             store.close()
         lines.insert(0, "OK")

@@ -5,15 +5,19 @@ from __future__ import annotations
 import html
 
 from fsrs import Rating
-from PySide6.QtCore import QElapsedTimer, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QElapsedTimer, QEvent, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QActionGroup, QDesktopServices, QGuiApplication
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton,
+                               QScrollArea, QSizePolicy, QSplitter, QStackedWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from ..decks import Deck
 from ..answers import split_glosses
 from ..session import Outcome, StudyItem, StudySession, expected_gloss
-from .. import script
+from .. import ai, script
 from ..store import Store
+from .ai_chat import AiSettings, ChatPanel, bulb_icon
+from .ask_ai import CHAT_KEY, CHATS, question
 from .counts import CountsBar
 from .gloss_dialog import GlossDialog
 from .script_keys import ScriptKeys
@@ -182,6 +186,40 @@ class StudyPage(QWidget):
         self.facts.linkActivated.connect(self._link)
         self.facts.setWordWrap(True)
 
+        # Explain this card: asks an AI, in Vocab or in the browser.
+        self.ask_btn = QToolButton()
+        self.ask_btn.setObjectName("askAi")
+        self.ask_btn.setText("Explain this card")
+        self.ask_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.ask_btn.setIconSize(QSize(20, 20))
+        self.ask_btn.setIcon(bulb_icon())
+        self.ask_btn.setToolTip("Have this card explained by an AI. The arrow chooses which one.")
+        self.ask_btn.setFocusPolicy(Qt.NoFocus)         # Enter still means Next
+        self.ask_btn.setPopupMode(QToolButton.MenuButtonPopup)
+        self.ask_menu = QMenu(self.ask_btn)
+        group = QActionGroup(self.ask_menu)
+        self.chat_actions = {}
+        for chat, (name, url) in CHATS.items():
+            if chat in ("claude", "copy"):
+                self.ask_menu.addSeparator()
+            action = self.ask_menu.addAction(name)
+            action.setCheckable(True)
+            action.triggered.connect(lambda _=False, c=chat: self._choose_chat(c))
+            group.addAction(action)
+            self.chat_actions[chat] = action
+        self.ask_menu.addSeparator()
+        self.ask_menu.addAction("Settings for the chat in Vocab…").triggered.connect(self.chat_settings)
+        self.ask_btn.setMenu(self.ask_menu)
+        self.ask_btn.clicked.connect(self.ask_ai)
+        self.ask_note = QLabel()
+        self.ask_note.setAlignment(Qt.AlignCenter)
+        self.ask_note.setObjectName("muted")
+        self.ask_note.setWordWrap(True)
+        ask_row = QHBoxLayout()
+        ask_row.addStretch()
+        ask_row.addWidget(self.ask_btn)
+        ask_row.addStretch()
+
         line = QFrame()
         line.setFrameShape(QFrame.HLine)
         line.setObjectName("rule")
@@ -200,7 +238,17 @@ class StudyPage(QWidget):
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.scroll.setFocusPolicy(Qt.NoFocus)          # keys go to this page
         self.scroll.setWidget(body)
-        outer.addWidget(self.scroll, 1)
+        self.chat = ChatPanel(store)                    # beside the card, when asked for
+        self.chat.hide()
+        self.chat.closed.connect(self._chat_closed)
+        self.finished.connect(self.chat.reset)
+        self.split = QSplitter(Qt.Horizontal)
+        self.split.setChildrenCollapsible(False)
+        self.split.addWidget(self.scroll)
+        self.split.addWidget(self.chat)
+        self.split.setStretchFactor(0, 3)
+        self.split.setStretchFactor(1, 2)
+        outer.addWidget(self.split, 1)
         outer.addWidget(self.controls)
         layout.addStretch(2)
         layout.addWidget(self.clause)
@@ -223,7 +271,11 @@ class StudyPage(QWidget):
         layout.addWidget(self.feedback)
         layout.addSpacing(14)
         layout.addWidget(self.facts)
+        layout.addSpacing(8)
+        layout.addLayout(ask_row)
+        layout.addWidget(self.ask_note)
         layout.addStretch(3)
+        self._show_ask(False)
 
         # "Finished for now" panel
         self.done_title = QLabel()
@@ -289,6 +341,10 @@ class StudyPage(QWidget):
         self.facts.clear()
         self.translation.clear()
         self.translation.hide()
+        self._show_ask(False)
+        self.chat.reset()                               # a conversation is about one card
+        self.chat.hide()
+        self._given = self._result = None
         self.wait_timer.stop()
         if self.item is None:
             self._show_done()
@@ -446,6 +502,7 @@ class StudyPage(QWidget):
             return
         outcome = self.session.answer(self.item, self.answer.text(), self._elapsed())
         r = outcome.result
+        self._given, self._result = self.answer.text(), r
         given = html.escape(self.answer.text().strip())
         if r.correct:
             status = f'<span style="color:{C.good};">✓ Correct{" (small typo)" if r.typo else ""}</span>'
@@ -513,6 +570,7 @@ class StudyPage(QWidget):
         if item.translation is not None:
             self.translation.setText(translation_html(*item.translation))
             self.translation.show()
+        self._show_ask(True)
         # One quiet line about the word and this form, one about what happens next.
         if item.is_script:
             self._show_script_facts(outcome)
@@ -547,6 +605,64 @@ class StudyPage(QWidget):
         self.facts.setToolTip("")
         self._outcome = outcome
         self._bring_into_view(self.feedback)
+
+    # --- Explain this card (Ask AI) ------------------------------------------
+    def changeEvent(self, event) -> None:
+        if event.type() == QEvent.PaletteChange and hasattr(self, "ask_btn"):
+            self.ask_btn.setIcon(bulb_icon())           # light or dark: in the colours in use
+        super().changeEvent(event)
+
+    def _show_ask(self, visible: bool) -> None:
+        self.ask_btn.setVisible(visible)
+        self.ask_note.setVisible(visible)
+        self.ask_note.clear()
+        if visible:
+            chosen = self.store.get_meta(CHAT_KEY)
+            for chat, action in self.chat_actions.items():
+                action.setChecked(chat == chosen)
+
+    def _choose_chat(self, chat: str) -> None:
+        self.store.set_meta(CHAT_KEY, chat)
+        self.ask_ai()
+
+    def ask_ai(self) -> None:
+        """Ask about this card in the chosen chat; the first time, choose it. For a chat
+        in the browser the question is only copied, and the student pastes it."""
+        if self.item is None:
+            return
+        chat = self.store.get_meta(CHAT_KEY)
+        if chat not in CHATS:
+            self.ask_btn.showMenu()
+            return
+        text = question(self.store, self.item, self._given, self._result, self.session.cfg.gloss_language)
+        if chat == "vocab":
+            self.ask_note.clear()
+            if ai.get_key(ai.get_model(self.store)[0]) or self.chat_settings():
+                opening = self.chat.isHidden()
+                self.chat.begin(text)
+                if opening:
+                    width = self.split.width()
+                    self.split.setSizes([width * 3 // 5, width * 2 // 5])
+            return
+        QGuiApplication.clipboard().setText(text)
+        name, url = CHATS[chat]
+        name = name.removesuffix(" in the browser")
+        if not url:
+            note = "Question copied. Paste it in your AI chat."
+        elif QDesktopServices.openUrl(QUrl(url)):
+            note = f"Question copied. Paste it in {name}, which opens in your browser."
+        else:
+            note = f"Question copied, but the browser didn't open. Paste it at {url}"
+        self.ask_note.setText(note)
+        self._bring_into_view(self.ask_note)
+
+    def chat_settings(self) -> bool:
+        return bool(AiSettings(self.store, self).exec())
+
+    def _chat_closed(self) -> None:
+        """Enter means Next again."""
+        page = self.controls.currentIndex()
+        (self.rate_buttons[Rating.Good] if page == 2 else self.next_btn).setFocus()
 
     def _link(self, href: str) -> None:
         if href == "edit-gloss" and self.item is not None:
