@@ -67,7 +67,9 @@ a = Analysis(
         (str(ROOT / "packaging" / "vocab.ico"), "packaging"),
         (str(ROOT / "packaging" / "vocab-256.png"), "packaging"),   # logo in the About window
     ],
-    hiddenimports=["fsrs_rs_python"],
+    hiddenimports=["fsrs_rs_python",
+                   # Imported when first used (ai.py); keyring finds its backend by name.
+                   "anthropic", "openai", "keyring.backends.Windows", "keyring.backends.macOS"],
     excludes=["tkinter", "tf", "pandas", "numpy", "matplotlib", "IPython", "pytest",
               "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtSql",
               "PySide6.QtOpenGL", "PySide6.QtPdf", "PySide6.QtDBus"],

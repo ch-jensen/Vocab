@@ -38,6 +38,11 @@ Ezra SIL font
 py-fsrs (MIT licence) and fsrs-rs-python (MIT licence)
   https://github.com/open-spaced-repetition
 
+Anthropic and OpenAI Python libraries, keyring (AI chat)
+  anthropic (MIT licence): https://github.com/anthropics/anthropic-sdk-python
+  openai (Apache License 2.0): https://github.com/openai/openai-python
+  keyring (MIT licence): https://github.com/jaraco/keyring
+
 Qt for Python / PySide6
   The Qt Company, licensed under the GNU Lesser General Public License v3:
   https://www.gnu.org/licenses/lgpl-3.0.html

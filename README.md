@@ -136,6 +136,18 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
 
   [The guide to the four stages](docs/reading.md) explains what each stage asks and the grammar it
   requires, for Hebrew and Greek.
+* **Explain this card.** After each answer, *Explain this card* (the light bulb) asks an AI: in a Reading deck what was wrong in
+  your transliteration, otherwise how the form comes from its lexeme. The arrow on the button chooses
+  where:
+  * *Chat in Vocab*: a chat beside the card, where you can ask further questions. It needs your own API
+    key from Anthropic (Claude) or OpenAI (ChatGPT), who charge your account a small amount per question;
+    choose the AI and the model, and enter the key, under *File → AI chat settings…*. The key is kept in
+    the computer's password store.
+  * *In the browser*: copies the question and opens Claude, ChatGPT, Gemini or Copilot, where you paste
+    it. This needs no key.
+
+  The correct answer and the parsing come from Vocab's data, but the explanations can contain mistakes.
+  Nothing is sent until you ask, and then only the card, your answer and your questions.
 * **Sharing decks.** Export a deck to a `.vocabdeck` file and import it on another computer, or give
   it to your students (double-clicking the file imports it). The file contains the deck's settings
   and your own glosses for its words, but not your learning progress; on import, the recipient's
