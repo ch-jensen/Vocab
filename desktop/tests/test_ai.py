@@ -119,6 +119,7 @@ def test_claude(server):
     path, headers, body = server.requests[0]
     assert path.startswith("/v1/messages") and sent_key(headers) == "k"
     assert body["messages"] == USER and body["system"] == ai.SYSTEM and body["fallbacks"] == "default"
+    assert body["output_config"] == {"effort": "low"}
     list(ai.stream("anthropic", "claude-some-new-model", "k", USER))     # a typed id: nothing special
     assert "fallbacks" not in server.requests[1][2] and "output_config" not in server.requests[1][2]
     server.stop = "refusal"

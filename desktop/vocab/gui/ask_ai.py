@@ -63,12 +63,12 @@ def _reading(item: StudyItem, given: str | None, result: AnswerResult | None) ->
         lines.append(STYLE[corpus])
     wrong = bool(given) and result is not None and not result.correct
     if unit.kind == "letter":
-        lines.append("Explain briefly how I can recognise this letter"
+        lines.append("Explain how I can recognise this letter"
                      + (" and tell it from the one I named." if wrong else "."))
     elif wrong:
-        lines.append("Explain briefly what is wrong in my answer and which reading rule I missed.")
+        lines.append("Explain what is wrong in my answer and which reading rule I missed.")
     else:
-        lines.append("Explain briefly, sign by sign, why it is read this way.")
+        lines.append("Explain why it is read this way: only the sign or rule that is easiest to miss.")
     return "\n".join([*lines, _TRUST.format("correct answer")])
 
 
@@ -90,7 +90,7 @@ def _gloss(store: Store, item: StudyItem, given: str | None, result: AnswerResul
     lines += [f"Lexeme: {item.voc_lex_utf8}", f"Parsing: {parsing(word)}",
               f"Meaning in my word list: {item.gloss or '(none)'}"]
     lines += _mine(given, result)
-    lines.append("Explain briefly how this form comes from the lexeme and how I can recognise it.")
+    lines.append("Explain how this form comes from the lexeme and how I can recognise it.")
     if given and result is not None and not result.correct:
         lines.append("Explain also why my answer doesn't fit, or whether I took it for another word.")
     if gloss_language != "English":
@@ -98,7 +98,8 @@ def _gloss(store: Store, item: StudyItem, given: str | None, result: AnswerResul
     return "\n".join([*lines, _TRUST.format("lexeme and the parsing")])
 
 
-_TRUST = ("Take the {} as given: it comes from a scholarly database. "
+_TRUST = ("Answer in two or three short sentences (about 40 words), with only the main point. "
+          "Take the {} as given: it comes from a scholarly database. "
           "If you are unsure of something else, say so.")
 
 

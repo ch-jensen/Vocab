@@ -1134,7 +1134,7 @@ def test_ask_ai_questions(store):
     assert f"The correct answer is: {item.gloss}" in text and "ḇ ḡ ḏ ḵ p̄ ṯ" in text
     assert "which reading rule I missed" in text
     item, text = ask(DeckConfig(kind="script", start_stage=4), "")
-    assert "I didn't know the answer." in text and "sign by sign" in text
+    assert "I didn't know the answer." in text and "easiest to miss" in text and "two or three short sentences" in text
     _, text = ask(DeckConfig(kind="script", corpus="n1904"), "zeta")
     assert "New Testament Greek" in text and "tell it from the one I named" in text
     _, text = ask(DeckConfig(pos=["subs"], gloss_language="Danish"), "x")

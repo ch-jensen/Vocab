@@ -18,11 +18,14 @@ SYSTEM = """You help a student who learns to read and understand Biblical Hebrew
 or New Testament Greek with the vocabulary program Vocab. The student has just answered a card \
 and asks about it.
 
-Answer for a beginner, briefly: usually 60 to 150 words. Start with the point itself. Write \
-Hebrew and Greek in their own scripts, and explain a grammatical term the first time you use it. \
+Answer in two or three short sentences, about 40 words: the student reads this between two cards \
+and can ask for more. Give only the point that settles the question. Leave out what the student \
+got right, side remarks, repetition of the question and the meaning of the word unless it is \
+asked for. Go longer only when the student asks for more detail. Write for a beginner, with \
+Hebrew and Greek in their own scripts. \
 The correct answer, the lexeme and the parsing in the first message come from a scholarly \
 database: explain them rather than questioning them. Say so when you are unsure. Use plain \
-paragraphs, or a short list; no headings and no tables."""
+sentences, without headings, lists or tables."""
 
 
 @dataclass(frozen=True)
@@ -120,7 +123,7 @@ def _claude(model: str, key: str, messages: list[dict[str, str]]) -> Iterator[st
                                  base_url=BASE_URLS.get("anthropic", "https://api.anthropic.com"))
     options: dict = {}
     if model in _WITH_EFFORT:
-        options["output_config"] = {"effort": "medium"}
+        options["output_config"] = {"effort": "low"}    # short explanations of given facts
     if model in _WITH_FALLBACK:            # another model answers if this one declines
         options |= {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
     try:
