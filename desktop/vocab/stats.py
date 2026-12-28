@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 from fsrs import State
 
 from . import decks as decks_mod
-from . import script
+from . import grammar, script
 from .decks import Deck, deck_cards
 from .session import DAY_ROLLOVER_HOUR, day_start
 from .store import Store, parse_ts, ts
@@ -43,17 +43,20 @@ def is_mature(last_review: str | None, due: str, tz: tzinfo | None = None) -> bo
 def _in_corpus(corpus: str | None, column: str = "lex_id",
                reading: bool = False) -> tuple[str, tuple]:
     """SQL condition limiting cards (by lex_id) or reviews (by card_id) to a corpus's
-    words, or to all words. With `reading`, the reading cards (letters, syllables) of
-    its script too, or of all: they count as study (streak, reviews, forecast), not
+    words, or to all words. With `reading`, its reading cards (letters, syllables) and
+    grammar cards (forms) too, or those of all: they count as study (streak, reviews, forecast), not
     as words."""
     if corpus is None:
-        cond, params = ("1", ()) if reading else (f"lex_id NOT LIKE '{script.PREFIX}%'", ())
+        cond, params = ("1", ()) if reading else (
+            f"lex_id NOT LIKE '{script.PREFIX}%' AND lex_id NOT LIKE '{grammar.PREFIX}%'", ())
     else:
         cond = "lex_id IN (SELECT lex_id FROM bhsa.lexemes WHERE corpus = ?)"
         params = (corpus,)
         if reading:
-            cond = f"({cond} OR lex_id LIKE ?)"
-            params = (corpus, f"{script.PREFIX}{script.LANGUAGE_CODE[corpus]}:%")
+            others = [f"{script.PREFIX}{script.LANGUAGE_CODE[corpus]}:%",
+                      *(f"{grammar.PREFIX}{code}:%" for code in grammar.CORPUS_CODES[corpus])]
+            cond = f"({cond}{' OR lex_id LIKE ?' * len(others)})"
+            params = (corpus, *others)
     if column == "card_id":
         return (f"card_id IN (SELECT card_id FROM cards WHERE {cond})" if cond != "1" else "1"), params
     return cond, params
@@ -366,3 +369,70 @@ def reading_summary(store: Store, corpus: str, now: datetime | None = None,
         "SELECT COUNT(*) FROM reviews WHERE reviewed_at >= ? AND card_id IN "
         "(SELECT card_id FROM cards WHERE lex_id LIKE ?)", (since, prefix)).fetchone()[0]
     return ReadingSummary(reading_progress(store, corpus, tz), learning, reviews)
+
+
+@dataclass
+class GrammarDeckProgress(DeckProgress):
+    """The forms of a grammar deck, and how often they occur in its texts: a common form
+    learned counts for more than a rare one."""
+    coverage: Coverage
+
+
+@dataclass
+class GrammarSummary:
+    decks: list[GrammarDeckProgress]
+    learned: int             # forms in these decks, young + mature
+    mature: int
+    learning: int
+    reviews_30d: int
+
+    @property
+    def started(self) -> bool:
+        return bool(self.learned or self.learning)
+
+    @property
+    def share(self) -> float:
+        """The average progress of the decks, each counting the same."""
+        return sum(d.coverage.share for d in self.decks) / len(self.decks) if self.decks else 0.0
+
+    @property
+    def mature_share(self) -> float:
+        return sum(d.coverage.mature_share for d in self.decks) / len(self.decks) if self.decks else 0.0
+
+
+def _grammar_deck(store: Store, deck: Deck, maturity: dict[tuple[str, str], bool],
+                  tz: tzinfo | None) -> GrammarDeckProgress:
+    p = deck_progress(store, deck, tz)
+    often = grammar.frequencies(store.con, deck.config.corpus, deck.config.passages)
+    words = known = mature = 0
+    for key in deck_cards(store.con, deck.config):
+        n = often[key.lex_id]
+        words += n
+        if (is_old := maturity.get(tuple(key))) is not None:
+            known += n
+            mature += n * is_old
+    return GrammarDeckProgress(p.name, p.total, p.learned, p.mature, p.learning,
+                               Coverage(words, known, mature))
+
+
+def grammar_summary(store: Store, corpus: str, now: datetime | None = None,
+                    tz: tzinfo | None = None) -> GrammarSummary:
+    """Learning the forms of a text, over all its grammar decks."""
+    now = now or datetime.now(timezone.utc)
+    mine = [d for d in decks_mod.list_decks(store)
+            if d.config.kind == "grammar" and d.config.corpus == corpus]
+    keys = {tuple(k) for d in mine for k in deck_cards(store.con, d.config)}
+    maturity = {k: m for k, m in _maturity(store, tz, reading=True).items() if k in keys}
+    # A form counts once, also if it is learned with different features asked.
+    forms: dict[str, bool] = {}
+    for (form, _asked), mature in maturity.items():
+        forms[form] = forms.get(form, False) or mature
+    learning = {r[0] for r in store.con.execute("SELECT lex_id, stem FROM cards WHERE state IN (1, 3)")
+                if (r[0], r[1]) in keys} - set(forms)
+    codes = [f"{grammar.PREFIX}{code}:%" for code in grammar.CORPUS_CODES[corpus]]
+    reviews = store.con.execute(
+        "SELECT COUNT(*) FROM reviews WHERE reviewed_at >= ? AND card_id IN (SELECT card_id FROM cards "
+        f"WHERE {' OR '.join(['lex_id LIKE ?'] * len(codes))})",
+        (ts(day_start(now, tz) - timedelta(days=29)), *codes)).fetchone()[0]
+    progress = [_grammar_deck(store, d, maturity, tz) for d in mine] if forms or learning else []
+    return GrammarSummary(progress, len(forms), sum(forms.values()), len(learning), reviews)

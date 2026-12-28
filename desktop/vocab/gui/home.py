@@ -5,7 +5,8 @@ from __future__ import annotations
 import time
 from datetime import datetime, timedelta, timezone
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QMenu, QMessageBox,
                                QPushButton, QScrollArea, QSizePolicy, QToolButton, QVBoxLayout,
                                QWidget)
@@ -118,14 +119,38 @@ class NewDeckCard(QFrame):
         super().mouseReleaseEvent(event)
 
 
+class Grip(QWidget):
+    """Two by three dots: what is behind them can be dragged."""
+
+    DOT, STEP = 3, 5
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(self.DOT + self.STEP, self.DOT + 2 * self.STEP)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(C.muted))
+        for x in (0, self.STEP):
+            for y in (0, self.STEP, 2 * self.STEP):
+                p.drawEllipse(x, y, self.DOT, self.DOT)
+        p.end()
+
+
 class DeckCard(QFrame):
-    """One deck: name, corpus, progress, today's counts and a Study button."""
+    """One deck: name, corpus, progress, today's counts and a Study button. It can be
+    dragged to another place in the list."""
 
     clicked = Signal(object)          # DeckCard
     study = Signal(object)            # Deck
     edit = Signal(object)             # Deck
     export = Signal(object)           # Deck
     delete = Signal(object)           # Deck
+    dragged = Signal(object, QPoint)  # DeckCard, where the mouse is on the screen
+    dropped = Signal(object)          # DeckCard
 
     def __init__(self, store: Store, deck: decks.Deck, parent=None):
         super().__init__(parent)
@@ -152,7 +177,7 @@ class DeckCard(QFrame):
         top.addWidget(self.pill)
         top.addStretch()
 
-        noun = "cards" if deck.config.kind == "script" else "words"
+        noun = {"script": "cards", "grammar": "forms"}.get(deck.config.kind, "words")
         self.details = QLabel(f"{progress.total} {noun} · {progress.learned} learned "
                               f"({progress.mature} mature)")
         self.details.setObjectName("muted")
@@ -214,6 +239,12 @@ class DeckCard(QFrame):
         row.setContentsMargins(16, 12, 16, 12)
         row.addLayout(left, 1)
         row.addLayout(right)
+        # Dots in the left margin, when the mouse is over the card: it can be dragged.
+        self.grip = Grip(self)
+        self.grip.hide()
+        self.can_move = False                         # set by the page: more than one deck
+        self._pressed: QPoint | None = None
+        self.dragging = False
         self.set_selected(False)
 
     def set_selected(self, selected: bool) -> None:
@@ -223,7 +254,37 @@ class DeckCard(QFrame):
 
     def mousePressEvent(self, event) -> None:
         self.clicked.emit(self)
+        if event.button() == Qt.LeftButton and self.can_move:
+            self._pressed = event.globalPosition().toPoint()
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        at = event.globalPosition().toPoint()
+        if self._pressed is not None and not self.dragging and \
+                (at - self._pressed).manhattanLength() >= QApplication.startDragDistance():
+            self.dragging = True
+            self.setCursor(Qt.ClosedHandCursor)
+        if self.dragging:
+            self.dragged.emit(self, at)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._pressed = None
+            if self.dragging:
+                self.dragging = False
+                self.setCursor(Qt.PointingHandCursor)
+                self.dropped.emit(self)
+        super().mouseReleaseEvent(event)
+
+    def enterEvent(self, event) -> None:
+        self.grip.move(5, (self.height() - self.grip.height()) // 2)
+        self.grip.setVisible(self.can_move)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self.grip.hide()
+        super().leaveEvent(event)
 
     def menu(self) -> QMenu:
         """Edit…, Export…, Delete: the deck's actions (also on right-click)."""
@@ -286,6 +347,10 @@ class HomePage(QWidget):
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setWidget(self.deck_list)
         self.setFocusPolicy(Qt.StrongFocus)
+        # A card being dragged: the list scrolls when the mouse is near its top or bottom.
+        self._drag: tuple[DeckCard, QPoint] | None = None
+        self.drag_timer = QTimer(self, interval=30)
+        self.drag_timer.timeout.connect(self._drag_scroll)
 
         self.import_btn = QPushButton("Import deck…")
         self.import_btn.setObjectName("quiet")
@@ -328,7 +393,10 @@ class HomePage(QWidget):
             card.edit.connect(lambda d: self._on_deck(d, self.edit_deck))
             card.export.connect(lambda d: self._on_deck(d, self.export_deck))
             card.delete.connect(lambda d: self._on_deck(d, self.delete_deck))
+            card.dragged.connect(self._dragged)
+            card.dropped.connect(self._dropped)
             self.cards_layout.addWidget(card)
+            card.can_move = len(self._decks) > 1
             self.cards.append(card)
         self.new_card = NewDeckCard(first=not self._decks)
         self.new_card.clicked.connect(self.new_deck)
@@ -368,7 +436,7 @@ class HomePage(QWidget):
         if not self.isVisible():
             return                      # the window refreshes the page when it is shown
         app = QApplication.instance()
-        if app.activePopupWidget() is not None or app.activeModalWidget() is not None:
+        if self._drag is not None or app.activePopupWidget() is not None or app.activeModalWidget() is not None:
             self.timer.start(BUSY_RETRY_S * 1000)
             return
         self.refresh()
@@ -403,6 +471,45 @@ class HomePage(QWidget):
             self.study()
         else:
             super().keyPressEvent(event)
+
+    # --- the order of the decks ------------------------------------------------------
+    def _move_card(self, old: int, new: int) -> None:
+        """Put the chosen deck in another place in the list."""
+        card = self.cards.pop(old)
+        self.cards.insert(new, card)
+        self._decks.insert(new, self._decks.pop(old))
+        self.cards_layout.removeWidget(card)
+        self.cards_layout.insertWidget(new, card)
+        self.cards_layout.activate()                  # the cards have their new places at once
+        self._selected = new
+
+    def _dragged(self, card: DeckCard, at: QPoint) -> None:
+        """The card changes places with a neighbour once the mouse is past its middle."""
+        if self._drag is None:
+            self.drag_timer.start()
+        self._drag = (card, at)
+        y = self.deck_list.mapFromGlobal(at).y()
+        while (i := self.cards.index(card)) + 1 < len(self.cards) \
+                and y > self.cards[i + 1].geometry().center().y():
+            self._move_card(i, i + 1)
+        while (i := self.cards.index(card)) > 0 and y < self.cards[i - 1].geometry().center().y():
+            self._move_card(i, i - 1)
+
+    def _drag_scroll(self) -> None:
+        if self._drag is None:
+            return
+        card, at = self._drag
+        y, height = self.scroll.viewport().mapFromGlobal(at).y(), self.scroll.viewport().height()
+        step = -12 if y < 40 else 12 if y > height - 40 else 0
+        bar = self.scroll.verticalScrollBar()
+        if step:
+            bar.setValue(bar.value() + step)          # (stops at the ends by itself)
+            self._dragged(card, at)
+
+    def _dropped(self, card: DeckCard) -> None:
+        self._drag = None
+        self.drag_timer.stop()
+        decks.set_deck_order(self.store, [card.deck.deck_id for card in self.cards])
 
     def _on_deck(self, deck: decks.Deck, action) -> None:
         """Run a deck action (edit, export, delete) from a card's menu on that deck."""

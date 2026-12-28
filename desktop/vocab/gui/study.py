@@ -14,12 +14,13 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QP
 from ..decks import Deck
 from ..answers import split_glosses
 from ..session import Outcome, StudyItem, StudySession, expected_gloss
-from .. import ai, script
+from .. import ai, grammar, script
 from ..store import Store
 from .ai_chat import AiSettings, ChatPanel, bulb_icon
-from .ask_ai import CHAT_KEY, CHATS, question
+from .ask_ai import CHAT_KEY, CHATS, parsing, question
 from .counts import CountsBar
 from .gloss_dialog import GlossDialog
+from .grammar_ticks import GrammarTicks
 from .script_keys import ScriptKeys
 from .script_word import ScriptWord
 from .theme import C
@@ -99,6 +100,13 @@ class StudyPage(QWidget):
         self.reference = QLabel()
         self.reference.setAlignment(Qt.AlignCenter)
         self.reference.setObjectName("muted")
+        # Grammar cards: that the form can be parsed in more than one way.
+        self.context_hint = QLabel()
+        self.context_hint.setAlignment(Qt.AlignCenter)
+        self.context_hint.setTextFormat(Qt.RichText)
+        self.context_hint.setWordWrap(True)
+        self.context_hint.linkActivated.connect(lambda _: self._give_clue())
+        self.context_hint.hide()
         self.lexeme_hint = QLabel()
         self.lexeme_hint.setFont(hebrew_font(28))
         self.lexeme_hint.setAlignment(Qt.AlignCenter)
@@ -122,6 +130,23 @@ class StudyPage(QWidget):
         typed_box.addLayout(self.keys_row)
         self.script_keys: dict[str, ScriptKeys] = {}
         self.answer_font = self.answer.font()
+
+        # Grammar cards: boxes to mark, which stay to show what was right.
+        self.ticks = GrammarTicks()
+        self.check_btn = QPushButton("Check  (Enter)")
+        self.check_btn.setFocusPolicy(Qt.NoFocus)
+        self.check_btn.clicked.connect(self.submit)
+        ticks_row = QHBoxLayout()
+        ticks_row.addStretch(1)
+        ticks_row.addWidget(self.ticks, 12)
+        ticks_row.addStretch(1)
+        self.tick_box = QWidget()
+        tick_layout = QVBoxLayout(self.tick_box)
+        tick_layout.setContentsMargins(0, 0, 0, 0)
+        tick_layout.addLayout(ticks_row)
+        tick_layout.addWidget(self.ticks.hint)
+        tick_layout.addWidget(self.check_btn, 0, Qt.AlignCenter)
+        self.tick_box.hide()
 
         self.show_btn = QPushButton("Show answer  (Space)")
         self.show_btn.clicked.connect(self.reveal)
@@ -264,10 +289,13 @@ class StudyPage(QWidget):
         self.syllable.hide()
         layout.addWidget(self.syllable)
         layout.addWidget(self.reference)
+        layout.addSpacing(6)
+        layout.addWidget(self.context_hint)
         layout.addLayout(translation_row)
         layout.addWidget(self.lexeme_hint)
         layout.addSpacing(24)
         layout.addWidget(self.typed)
+        layout.addWidget(self.tick_box)
         layout.addWidget(self.feedback)
         layout.addSpacing(14)
         layout.addWidget(self.facts)
@@ -341,6 +369,7 @@ class StudyPage(QWidget):
         self.facts.clear()
         self.translation.clear()
         self.translation.hide()
+        self.context_hint.hide()
         self._show_ask(False)
         self.chat.reset()                               # a conversation is about one card
         self.chat.hide()
@@ -363,30 +392,79 @@ class StudyPage(QWidget):
         self.syllable.setText(
             f"Transliterate the {'word' if item.sp == 'word' else 'coloured syllable'} (SBL style); "
             "the buttons type the special letters" if writing else "")
+        if item.is_grammar:
+            asked = [q.label for q in item.questions]
+            if self._asks("pos"):                        # all: not to give it away
+                asked = [name for f, name in grammar.FEATURES.items() if f in self.session.cfg.test]
+            self.syllable.setText("Parse the coloured word: " + ", ".join(a.lower() for a in asked))
+            self.syllable.setVisible(self.session.cfg.answer_mode == "self")
         self._set_writing(item if writing else None)
         if item.is_script:
             self.word.set_word(item.clause[0].form, text_font(item.language, 60 if item.rtl else 52),
                                item.segments)
         self.lexeme_hint.setFont(text_font(item.language, 28 if item.rtl else 24))
         self.clause.setText(clause_html(item))
-        new = (f' · <span style="color:{C.good}">new {item.sp if item.is_script else "word"}</span>'
+        new = (f' · <span style="color:{C.good}">new '
+               f'{item.sp if item.is_script else "form" if item.is_grammar else "word"}</span>'
                if item.is_new else "")
         self.reference.setTextFormat(Qt.RichText)
         self.reference.setText(html.escape(item.reference) + new)
         self.lexeme_hint.setText(item.voc_lex_utf8)
-        self.lexeme_hint.setVisible(self.session.cfg.show_lexeme and not item.is_script)
+        self.lexeme_hint.setVisible(self.session.cfg.show_lexeme and not item.is_script
+                                    and not self._asks("lexeme"))
+        self._show_context_hint()
         self.answer.setPlaceholderText(
             PROMPTS.get(item.sp, PROMPTS["letter"]) if item.is_script
             else "Type the gloss and press Enter (empty = I don't know)")
         if self.session.cfg.answer_mode == "self":
             self._set_controls(1)
             self.show_btn.setFocus()
+        elif item.is_grammar:
+            self.ticks.set_questions(item.questions, item.language, item.alternatives)
+            self._set_controls(0)
+            self.ticks.setFocus()
         else:
             self._set_controls(0)
             self.answer.clear()
             self.answer.setFocus()
         self.timer.start()
-        self._bring_into_view(self.typed if self.session.cfg.answer_mode == "typed" else self.clause)
+        self._bring_into_view(self.clause if self.session.cfg.answer_mode == "self"
+                              else self.tick_box if item.is_grammar else self.typed)
+
+    def _show_context_hint(self) -> None:
+        """If the form can be parsed in more than one way, say what the context decides,
+        with a clue to ask for."""
+        item = self.item
+        self.context_hint.setVisible(bool(item.others))
+        if not item.others:
+            return
+        if self._asks("pos"):                            # not to give the part of speech away
+            text = "This form can be parsed in more than one way: look at the context."
+        else:
+            names = [q.label.lower() for q in grammar.differing(item.questions, item.others)]
+            what = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+            text = f"This form can be parsed in more than one way: the context decides the {what}."
+        if item.clue is not None:
+            text += ' <a href="clue">Give a hint</a>'
+        self.context_hint.setText(f'<span style="color:{C.muted};">{text}</span>')
+
+    def _give_clue(self) -> None:
+        """The clue asked for: marked in the boxes, or told if it has none (not asked, or
+        answered without boxes)."""
+        item = self.item
+        text = self.context_hint.text().split(" <a ")[0]
+        if self.tick_box.isHidden() or not self.ticks.give(*item.clue):
+            text += f"<br><b>Hint: {grammar.clue_text(item.language, item.sp, item.clue)}</b>"
+        self.context_hint.setText(text + "</span>")
+
+    def _other_parsings(self) -> str:
+        """After the answer: what else the same form can be."""
+        texts = [grammar.parsing_text(self.item.questions, o) for o in (self.item.others or [])[:3]]
+        texts = [t for t in texts if t]
+        return ("Elsewhere this form can also be: " + "; or ".join(texts)) if texts else ""
+
+    def _asks(self, feature: str) -> bool:
+        return self.item.is_grammar and any(q.feature == feature for q in self.item.questions)
 
     def _set_writing(self, item: StudyItem | None) -> None:
         """For a writing card: the answer box in a font for transliteration, with the
@@ -411,7 +489,12 @@ class StudyPage(QWidget):
     def _set_controls(self, page: int) -> None:
         """0: type the answer, 1: show the answer, 2: rate it, 3: next."""
         self.controls.setCurrentIndex(page)
-        self.typed.setVisible(page == 0)
+        ticking = self.item is not None and self.item.is_grammar
+        self.typed.setVisible(page == 0 and not ticking)
+        # The ticks stay after the answer, with the right ones marked.
+        self.tick_box.setVisible(ticking and self.session.cfg.answer_mode != "self")
+        self.check_btn.setVisible(page == 0)
+        self.ticks.hint.setVisible(page == 0)
         self.controls.setVisible(page != 0)          # no empty space below while typing
 
     def _bring_into_view(self, widget: QWidget) -> None:
@@ -420,7 +503,7 @@ class StudyPage(QWidget):
             self.scroll.widget().layout().activate()
             self.scroll.verticalScrollBar().setValue(0)
             self.scroll.ensureWidgetVisible(widget, 0, 8)
-            if widget is self.typed:
+            if widget in (self.typed, self.tick_box):
                 # In a small window, rather the word asked for than the whole answer box.
                 bar = self.scroll.verticalScrollBar()
                 bar.setValue(min(bar.value(), self._word_top()))
@@ -436,7 +519,7 @@ class StudyPage(QWidget):
 
     def _show_done(self) -> None:
         for w in (self.clause, self.word, self.syllable, self.reference, self.lexeme_hint,
-                  self.typed, self.controls):
+                  self.typed, self.tick_box, self.controls):
             w.hide()
         self.done.show()
         self.ahead_link.hide()
@@ -500,6 +583,9 @@ class StudyPage(QWidget):
     def submit(self) -> None:
         if self.item is None or self.answered:
             return
+        if self.item.is_grammar:
+            self._submit_ticks()
+            return
         outcome = self.session.answer(self.item, self.answer.text(), self._elapsed())
         r = outcome.result
         self._given, self._result = self.answer.text(), r
@@ -513,6 +599,34 @@ class StudyPage(QWidget):
             status = f'<span style="color:{C.bad};">✗ No answer</span>'
         self._show_gloss(status)
         self._after_answer(outcome)
+
+    def _submit_ticks(self) -> None:
+        given = self.ticks.answers()
+        outcome = self.session.tick(self.item, given, self._elapsed())
+        self._given, self._result = grammar.given_text(self.item.questions, given), outcome.result
+        right, asked = self.ticks.show_result(), len(self.item.questions)
+        if outcome.result.correct:
+            status = f'<span style="color:{C.good};">✓ Correct</span>'
+        else:
+            status = f'<span style="color:{C.bad};">✗ {right} of {asked} right</span>'
+            if grammar.fits_elsewhere(self.item.questions, self.item.others or [], given):
+                status += f'<span style="color:{C.muted};"> · your answer fits the form, but not here</span>'
+        self._show_gloss(status)
+        self._after_answer(outcome)
+
+    def _parsed_html(self) -> str:
+        """The answer to a grammar card, when the student rates it."""
+        rows = "".join(
+            f'<tr><td align="right" style="color:{C.muted}; padding-right:14px;">{q.label}</td>'
+            f'<td align="left"><b>{self._option_html(q)}</b></td></tr>' for q in self.item.questions)
+        return f'<table align="center" style="font-size:13pt;">{rows}</table>'
+
+    def _option_html(self, q: grammar.Question) -> str:
+        text = html.escape(q.answer_text)
+        if q.feature != "lexeme":
+            return text
+        family = ", ".join(f"'{f}'" for f in text_font(self.item.language, 18).families())
+        return f'<span style="font-family:{family}; font-size:18pt;">{text}</span>'
 
     def _typed_html(self, given: str) -> str:
         """What was typed, as shown; a transliteration in a font that has ḥ, ḇ, ʾ."""
@@ -558,8 +672,9 @@ class StudyPage(QWidget):
         latin = (" font-family:" + ", ".join(f"'{f}'" for f in self.syllable.font().families()) + ";"
                  if item.sp in TRANSLITERATED else "")
         # The marks (U+200E) keep the Hebrew to the left of the gloss, whatever it starts with.
+        parsed = (self._parsed_html() if item.is_grammar and self.session.cfg.answer_mode == "self" else "")
         self.feedback.setText(
-            f'{above}&lrm;<span style="font-family:{family}; font-size:{28 if item.rtl else 24}pt;">'
+            f'{above}{parsed}&lrm;<span style="font-family:{family}; font-size:{28 if item.rtl else 24}pt;">'
             f'{html.escape(item.voc_lex_utf8)}</span>&lrm;'
             + ("<br>" if long else f'<span style="color:{C.muted}; font-size:20pt;"> – </span>')
             + f'<span style="font-size:{15 if long else 20}pt;{latin}">{html.escape(gloss)}</span>')
@@ -570,24 +685,36 @@ class StudyPage(QWidget):
         if item.translation is not None:
             self.translation.setText(translation_html(*item.translation))
             self.translation.show()
+        if item.others:
+            self.context_hint.setText(f'<span style="color:{C.muted};">{self._other_parsings()}</span>')
+            self.context_hint.setVisible(bool(self._other_parsings()))
         self._show_ask(True)
         # One quiet line about the word and this form, one about what happens next.
         if item.is_script:
             self._show_script_facts(outcome)
             return
         about = [POS_LABELS.get(item.sp, item.sp)]
-        if item.language == "Greek":
+        if item.is_grammar:
+            about = [parsing(self.store.word(item.node))]
+            form = grammar.form_of(item.key)
+            if form.classes:
+                names = grammar.CLASSES[self.session.cfg.corpus]
+                about.append(" + ".join(names[c] for c in form.classes))
+        elif item.language == "Greek":
             about.append(" ".join(GREEK_LABELS.get(v, v) for v in
                                   (item.tense, item.voice, item.mood, item.noun_case) if v and v != "NA"))
         elif item.stem != "NA":
             about.append(f"{stem_label(item.stem)} {TENSE_LABELS.get(item.tense, item.tense)}")
         where = "New Testament" if item.language == "Greek" else "Hebrew Bible"
+        if item.is_grammar and self.session.cfg.passages:
+            where = "selected texts"
         about.append(f"{item.freq}× in the {where}")
         after = [f"next time in {interval_text(outcome.due)}"] if outcome is not None else []
         after.append('<a href="edit-gloss">Edit gloss</a>')
         lines = "<br>".join(" · ".join(part for part in line if part) for line in (about, after))
         self.facts.setText(f'<div style="color:{C.muted}; font-size:10pt; line-height:140%;">{lines}</div>')
-        self.facts.setToolTip(f"Frequency rank {item.rank + 1}")
+        self.facts.setToolTip("How often this grammatical form occurs, in any word" if item.is_grammar
+                              else f"Frequency rank {item.rank + 1}")
         self._outcome = outcome
         self._bring_into_view(self.feedback)
 
@@ -673,10 +800,10 @@ class StudyPage(QWidget):
         language = self.session.cfg.gloss_language
         cfg = self.session.cfg
         general = cfg.general_gloss and not cfg.split_stems
-        if not GlossDialog(self.store, item.key.lex_id, language, self, general=general).exec():
+        if not GlossDialog(self.store, item.lex_id, language, self, general=general).exec():
             return
-        item.gloss = expected_gloss(self.store.glosses(item.key.lex_id, language),
-                                    item.stem, item.key.stem, cfg.general_gloss)
+        item.gloss = expected_gloss(self.store.glosses(item.lex_id, language),
+                                    item.stem, item.card_stem, cfg.general_gloss)
         item.expected = split_glosses(item.gloss)
         # A typed answer has already been graded.
         self._show_gloss(f'<span style="color:{C.muted};">Gloss updated</span>'

@@ -57,6 +57,9 @@ def cmd_study(store: Store, args) -> None:
     if deck is None:
         sys.exit(f"No deck called {args.deck!r}. See: python -m vocab decks")
     session = StudySession(store, deck)
+    if deck.config.kind == "grammar":
+        print("Grammar decks are studied in the app: python -m vocab.gui")
+        return
     print(f"Deck {deck.name}: {len(session.keys)} cards. Empty answer = don't know, 'q' = quit.")
     while True:
         c = session.counts()

@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import NamedTuple
 
+from .forms import ASKABLE
 from .store import Store, day_start, ts
 
 ALL_STEMS = "*"   # card stem for a whole-lexeme card
@@ -35,9 +36,6 @@ CORPORA = {"bhsa": "Hebrew Bible (BHSA)", "n1904": "Greek New Testament (Nestle 
 CORPUS_LABELS = {"bhsa": "Hebrew Bible", "n1904": "Greek NT"}
 CORPUS_LANGUAGES = {"bhsa": ["Hebrew", "Aramaic"], "n1904": ["Greek"]}
 RTL_LANGUAGES = {"Hebrew", "Aramaic"}
-
-# Condition on bhsa.words w for occurrences that can be shown as a question.
-ASKABLE = "(w.qere_utf8 IS NULL AND w.form_utf8 <> '')"
 
 
 class CardKey(NamedTuple):
@@ -196,7 +194,8 @@ def passages_by_book(passages: list[Passage] | None) -> dict[str, list[Range]]:
 
 @dataclass
 class DeckConfig:
-    kind: str = "vocabulary"              # 'vocabulary' | 'script' (reading the letters; see script.py)
+    kind: str = "vocabulary"              # 'vocabulary' | 'script' (reading, see script.py)
+                                          # | 'grammar' (parsing forms, see grammar.py)
     start_stage: int = 1                  # script decks: the first stage studied (earlier ones are skipped)
     plan_id: str | None = None
     corpus: str = "bhsa"                  # 'bhsa' (Hebrew Bible) | 'n1904' (Greek NT)
@@ -209,6 +208,11 @@ class DeckConfig:
     voices: list[str] | None = None       # Greek verbs only; None = all
     moods: list[str] | None = None        # Greek verbs only; None = all
     suffix: str = "any"                   # 'any' | 'with' | 'without'
+    verb_classes: list[str] | None = None   # grammar decks, verbs only (grammar.CLASSES): those
+                                            # with no other class than these; None = all
+    states: list[str] | None = None       # grammar decks: 'a', 'c', 'e', 'suffix'; None = all
+    common_only: bool = False             # grammar decks: leave out the rare forms (grammar.COMMON)
+    test: list[str] = field(default_factory=list)   # grammar decks: the features asked
     passages: list[Passage] | None = None
     include_lex: list[str] = field(default_factory=list)
     exclude_lex: list[str] = field(default_factory=list)
@@ -249,8 +253,15 @@ class DeckConfig:
             raise ValueError(f"suffix must be any/with/without, not {self.suffix!r}")
         if self.corpus not in CORPORA:
             raise ValueError(f"unknown corpus {self.corpus!r}")
-        if self.kind not in ("vocabulary", "script"):
-            raise ValueError(f"kind must be vocabulary/script, not {self.kind!r}")
+        if self.kind not in ("vocabulary", "script", "grammar"):
+            raise ValueError(f"kind must be vocabulary/script/grammar, not {self.kind!r}")
+        if self.kind == "grammar":
+            from . import grammar
+            if not self.test:
+                raise ValueError("Choose at least one feature to test.")
+            unknown = set(self.test) - set(grammar.features(self.corpus))
+            if unknown:
+                raise ValueError(f"unknown features to test: {', '.join(sorted(unknown))}")
         if not 1 <= self.start_stage <= 4:
             raise ValueError(f"start_stage must be 1-4, not {self.start_stage!r}")
         if self.answer_mode not in ("typed", "self"):
@@ -408,6 +419,11 @@ def deck_cards(con: sqlite3.Connection, cfg: DeckConfig) -> list[CardKey]:
     if cfg.kind == "script":
         from . import script
         return script.plan(con, cfg.corpus, cfg.start_stage)
+    if cfg.kind == "grammar":
+        from . import grammar
+        key = ("grammar", _selection_key(cfg), *(tuple(v) if v is not None else None for v in
+                                                 (cfg.verb_classes, cfg.states, cfg.test)), cfg.common_only)
+        return list(_cached(con, key, lambda: grammar.cards(con, cfg)))
     keys = _cached(con, _selection_key(cfg), lambda: _compute_cards(con, cfg))
     if cfg.gloss_language != "English":
         allowed = _glossed(con, cfg.gloss_language)
@@ -524,6 +540,8 @@ def delete_deck(store: Store, deck_id: int) -> None:
     """Delete a deck. Cards and review history are kept (they are shared)."""
     store.con.execute("DELETE FROM decks WHERE deck_id = ?", (deck_id,))
     store.con.commit()
+    if deck_id in (order := _deck_order(store)):          # its number can be used again
+        set_deck_order(store, [i for i in order if i != deck_id])
 
 
 def get_deck(store: Store, name_or_id: str | int) -> Deck | None:
@@ -532,9 +550,21 @@ def get_deck(store: Store, name_or_id: str | int) -> Deck | None:
     return Deck(row[0], row[1], DeckConfig.from_json(row[2])) if row else None
 
 
+def _deck_order(store: Store) -> list[int]:
+    return json.loads(store.get_meta("deck_order", "[]"))
+
+
+def set_deck_order(store: Store, deck_ids: list[int]) -> None:
+    """The order the user has put the decks in."""
+    store.set_meta("deck_order", json.dumps(deck_ids))
+
+
 def list_decks(store: Store) -> list[Deck]:
-    return [Deck(r[0], r[1], DeckConfig.from_json(r[2])) for r in
-            store.con.execute("SELECT deck_id, name, config FROM decks ORDER BY name")]
+    """All decks, in the user's own order; those not placed yet at the end, by name."""
+    place = {deck_id: i for i, deck_id in enumerate(_deck_order(store))}
+    found = [Deck(r[0], r[1], DeckConfig.from_json(r[2])) for r in
+             store.con.execute("SELECT deck_id, name, config FROM decks ORDER BY name")]
+    return sorted(found, key=lambda d: place.get(d.deck_id, len(place)))
 
 
 def latest_due(last_review: datetime, max_interval: int, tz: tzinfo | None = None) -> datetime:

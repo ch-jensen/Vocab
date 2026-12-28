@@ -79,8 +79,8 @@ CREATE TABLE IF NOT EXISTS reviews (
     reviewed_at   TEXT NOT NULL,
     rating        INTEGER NOT NULL,     -- fsrs.Rating 1-4
     duration_ms   INTEGER,
-    mode          TEXT NOT NULL,        -- 'typed' | 'self'
-    answer        TEXT,
+    mode          TEXT NOT NULL,        -- 'typed' | 'tick' (grammar) | 'self'
+    answer        TEXT,                 -- typed, or ticked: 'person=p3; gender=m'
     correct       INTEGER,              -- 1/0 for typed answers, NULL for self-grading
     typo          INTEGER NOT NULL DEFAULT 0,
     state_before  INTEGER NOT NULL      -- 0 = new, otherwise fsrs.State

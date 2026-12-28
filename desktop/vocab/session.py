@@ -3,7 +3,8 @@
 Order of cards, as in Anki:
 1. learning / relearning cards that are due,
 2. review cards that are due (up to the deck's daily review limit),
-3. new cards in deck order (up to the deck's daily new-card limit).
+3. new cards in deck order, in grammar decks mixed (see grammar.pick_new), up to the
+   deck's daily new-card limit.
 When none of these are due, the session is finished for now, even if words in
 learning will be due again in a few minutes; the screen then says when (no
 "learn ahead": cards are never shown before they are due).
@@ -32,7 +33,7 @@ from typing import Callable
 from fsrs import Card, Rating, Scheduler, State
 
 from .glosses import gloss_source
-from . import answers, script
+from . import answers, grammar, script
 from .decks import ALL_STEMS, RTL_LANGUAGES, CardKey, Deck, deck_cards, occurrences
 from .occurrences import choose_occurrence
 from .store import DAY_ROLLOVER_HOUR, Store, day_start, parse_ts, ts  # noqa: F401 (re-exported)
@@ -75,7 +76,7 @@ class StudyItem:
     lex_utf8: str
     voc_lex_utf8: str
     sp: str
-    freq: int
+    freq: int                  # of the lexeme; grammar decks: of the form, in any word
     rank: int
     stem: str                  # stem of this occurrence ('NA' for non-verbs)
     tense: str
@@ -92,6 +93,28 @@ class StudyItem:
     part: tuple[int, int] | None = None
     # ... and what of it to colour: (start, end, marks), see script.colour_segments.
     segments: list[tuple[int, int, str]] | None = None
+    # Grammar decks: the lexeme shown (the card is a form), and what is asked about it.
+    lexeme: str = ""
+    questions: list[grammar.Question] | None = None
+    # ... and what to ask if another part of speech is ticked (see grammar.alternatives).
+    alternatives: dict[str, list[grammar.Question]] | None = None
+    # ... and the other answers that the same spelling could have elsewhere, if any.
+    others: list[dict] | None = None
+    clue: tuple[str, str] | None = None       # a feature that decides, and its value
+
+    @property
+    def lex_id(self) -> str:
+        """The lexeme of the word shown."""
+        return self.lexeme or self.key.lex_id
+
+    @property
+    def card_stem(self) -> str:
+        """The verbal stem the card is limited to, if any."""
+        return ALL_STEMS if self.is_grammar else self.key.stem
+
+    @property
+    def is_grammar(self) -> bool:
+        return self.questions is not None
 
     @property
     def is_script(self) -> bool:
@@ -265,6 +288,17 @@ class StudySession:
               AND NOT EXISTS (SELECT 1 FROM cards c WHERE c.lex_id = k.lex_id AND c.stem = k.stem)
             ORDER BY k.ord LIMIT ?""", (self._new_cutoff(), limit))]
 
+    def _new_forms(self) -> list[CardKey]:
+        """The next new card of a grammar deck, if any."""
+        begun = {tuple(r) for r in self.con.execute(
+            "SELECT c.lex_id, c.stem FROM cards c JOIN temp.deck_keys k "
+            "ON k.lex_id = c.lex_id AND k.stem = c.stem")}
+        new = [k for k in self.keys if tuple(k) not in begun]
+        if not new:
+            return []
+        often = grammar.frequencies(self.con, self.cfg.corpus, self.cfg.passages)
+        return [grammar.pick_new(new, [k for k in self.keys if tuple(k) in begun], often, self.rng)]
+
     def _candidates(self) -> list[tuple[CardKey, sqlite3.Row | None]]:
         now = self.clock()
         new_today, reviews_today = self._done_today()
@@ -287,7 +321,10 @@ class StudySession:
                                        before=True, reviewed_before=self._limit_reached(today)):
                 out.append((CardKey(row["lex_id"], row["stem"]), row))
         new_left = self.cfg.new_per_day - new_today
-        if new_left > 0:
+        if self.cfg.kind == "grammar":
+            if new_left > 0 and all(key.lex_id == self.last_lex for key, _ in out):
+                out += [(k, None) for k in self._new_forms()]
+        elif new_left > 0:
             out += [(k, None) for k in self._new_keys(min(new_left, 2))]
         return out
 
@@ -331,22 +368,34 @@ class StudySession:
                 "GROUP BY node", (card_id,))}
         if script.is_script(key.lex_id):
             return self._make_script_item(key, row, last_shown)
-        node = choose_occurrence(occurrences(self.con, self.cfg, key), last_shown, self.rng)
+        parsing = grammar.is_grammar(key.lex_id)
+        words = (grammar.occurrences(self.con, self.cfg, key, self.rng) if parsing
+                 else occurrences(self.con, self.cfg, key))
+        node = choose_occurrence(words, last_shown, self.rng)
         word = self.store.word(node)
-        lex = self.store.lexeme(key.lex_id)
-        glosses = self.store.glosses(key.lex_id, self.cfg.gloss_language)
-        gloss = expected_gloss(glosses, word["stem"], key.stem, self.cfg.general_gloss)
+        lex = self.store.lexeme(word["lex_id"])
+        glosses = self.store.glosses(word["lex_id"], self.cfg.gloss_language)
+        gloss = expected_gloss(glosses, word["stem"], ALL_STEMS if parsing else key.stem,
+                               self.cfg.general_gloss)
+        asked = grammar.questions(self.con, key, word["lex_id"], self.rng) if parsing else None
+        others, clue = (grammar.other_parsings(self.con, key, word["lex_id"], word["form_utf8"])
+                        if parsing else (None, None))
         return StudyItem(
             group=self.group_of(row),
             key=key, card_id=card_id, is_new=row is None, node=node,
             clause=[ClauseWord(r[0], r[1], r[2], r[3]) for r in self.store.context_words(word)],
             reference=self.store.reference(word["verse_id"]),
             lex_utf8=lex["lex_utf8"], voc_lex_utf8=lex["voc_lex_utf8"], sp=lex["sp"],
-            freq=lex["freq"], rank=lex["rank"], stem=word["stem"], tense=word["tense"],
+            freq=grammar.frequency(self.con, self.cfg, key) if parsing else lex["freq"],
+            rank=lex["rank"], stem=word["stem"], tense=word["tense"],
             language=lex["language"], voice=word["voice"], mood=word["mood"],
             noun_case=word["noun_case"],
             gloss=gloss, expected=answers.split_glosses(gloss),
             translation=self.store.translation(word) if self.cfg.show_translation else None,
+            lexeme=word["lex_id"],
+            questions=asked, others=others, clue=clue,
+            alternatives=grammar.alternatives(self.con, asked, self.cfg, lex["language"], word["lex_id"],
+                                              self.rng) if parsing else None,
         )
 
     def _make_script_item(self, key: CardKey, row: sqlite3.Row | None,
@@ -406,6 +455,17 @@ class StudySession:
             result = answers.check_answer(text, item.expected)
         rating = answers.rating_for(result, duration_ms, self.reference_ms(), item.is_new)
         return self._record(item, rating, duration_ms, "typed", text, result)
+
+    def tick(self, item: StudyItem, given: grammar.Answers, duration_ms: int) -> Outcome:
+        """Record the ticked answers to a grammar card; right only if all of them are."""
+        result = grammar.check(item.questions, given)
+        history = [(r[0], r[1]) for r in self.con.execute(
+            "SELECT duration_ms, answer FROM reviews WHERE mode = 'tick' AND correct = 1 "
+            "AND duration_ms IS NOT NULL ORDER BY reviewed_at DESC LIMIT 100")]
+        reference = grammar.reference_ms(history, len(item.questions))
+        rating = answers.rating_for(result, duration_ms, reference, item.is_new)
+        return self._record(item, rating, duration_ms, "tick",
+                            grammar.answer_text(item.questions, given), result)
 
     def rate(self, item: StudyItem, rating: Rating, duration_ms: int | None = None) -> Outcome:
         """Record a self-graded review (Anki's 'show answer' mode)."""
