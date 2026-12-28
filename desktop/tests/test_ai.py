@@ -199,7 +199,8 @@ def test_chat_beside_the_card(page, server):
     shown = chat.view.toPlainText()
     assert "The shewa is vocal" in shown and "Explain this card" in shown and "Parsing" not in shown
     chat._anchor(__import__("PySide6.QtCore").QtCore.QUrl("vocab:question"))
-    assert "Parsing: verb, qal" in chat.view.toPlainText()
+    from vocab.gui.common import stem_label                   # (the word shown is chosen at random)
+    assert f"Parsing: verb, {stem_label(page.item.stem)}, " in chat.view.toPlainText()
     # Hebrew larger than the text around it, and every paragraph from left to right.
     from PySide6.QtCore import Qt
     doc = chat.view.document()

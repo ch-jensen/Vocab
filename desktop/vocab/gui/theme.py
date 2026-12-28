@@ -115,6 +115,22 @@ QMenu::item:selected { background: $selection; color: $text; }
 QMenu::separator { height: 1px; background: $border; margin: 4px 8px; }
 QPushButton#quiet { border: none; background: transparent; color: $quiet; padding: 4px 8px; }
 QPushButton#quiet:hover { color: $accent; text-decoration: underline; }
+QPushButton#choice { background: $surface; border: 1px solid $border_strong; border-radius: 10px;
+                     text-align: left; }
+QPushButton#choice:focus { border: 1px solid $muted; }
+QPushButton#choice:hover { border: 1px solid $accent; }
+QPushButton#choice:checked { border: 2px solid $accent; background: $accent_soft; }
+QLabel#choiceTitle { font-size: 13.5pt; font-weight: 600; }
+QPushButton#form { background: $surface; border: 1px solid $border_strong; border-radius: 8px;
+                   padding: 5px 13px; }
+QPushButton#form:hover, QPushButton#form:focus { border: 1px solid $accent; }
+QPushButton#form:checked { background: $accent; border-color: $accent; color: $accent_text; }
+QPushButton#form[result="right"] { background: $good; border-color: $good; color: $accent_text; }
+QPushButton#form[result="missed"] { background: $surface; border: 2px solid $good; color: $good;
+                                    padding: 4px 12px; }
+QPushButton#form[result="wrong"] { background: $surface; border: 1px solid $bad; color: $bad;
+                                   text-decoration: line-through; }
+QPushButton#form[result="other"] { background: transparent; border-color: $border; color: $muted; }
 QFrame#newDeckCard { background: transparent; border: 2px dashed $border_strong; border-radius: 10px; }
 QFrame#newDeckCard:hover { border-color: $accent; background: $accent_soft; }
 QLabel#newDeckPlus { background: $accent; color: $accent_text; border-radius: 17px;

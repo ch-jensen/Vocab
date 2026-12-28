@@ -58,14 +58,16 @@ the Center of Biblical Languages and Computing and the ETCBC, with Greek glosses
      Macs (see Apple menu → *About This Mac*). Open it and drag Vocab to *Applications*. The app
      isn't notarized by Apple, so the first time macOS says it can't verify it: open
      *System Settings → Privacy & Security*, scroll down and click *Open Anyway*.
-2. Click the **New deck…** card, choose the text (Hebrew Bible or Greek New Testament) and keep
-   the plan *by frequency* to start with the most common words, or make your own selection.
+2. Click the **New deck…** card, choose the text (Hebrew Bible or Greek New Testament) and
+   *Vocabulary*, and save: the deck starts with the most common words. Or click *Next* to make your
+   own selection.
 3. Click **Study** on the deck's card. Type the meaning and press Enter, or switch the deck to
    *show the answer and rate yourself*, as in Anki.
 
 The front page shows a card for each deck, with its text, your progress and today's new, learning
 and due words. *Study* is faded when a deck has nothing left for today. The **⋯** button on a card
-(or a right-click) edits, exports or deletes the deck. A bar at the top shows your study streak,
+(or a right-click) edits, exports or deletes the deck. Drag a card to put your decks in the order
+you like; new decks come last. A bar at the top shows your study streak,
 the words you have learned, your reviews in total and over the last week, and a link to the
 statistics.
 
@@ -102,7 +104,7 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
   Exodus 20:1–17, or the verbs in the piel).
   Optionally, each verbal stem can be learned as a separate word, or one general meaning can be
   used for all stems of a verb. Progress is shared between decks.
-* **Learning to read.** A *Reading* deck (choose *Learn: Reading* in a new deck) teaches the
+* **Learning to read.** A *Reading* deck (choose *Reading* in a new deck) teaches the
   Hebrew or Greek script in stages, each card shown in a real word from the text with the part
   asked about coloured. Type its name (stage 1) or its transliteration (stages 2–4); the
   sound is shown with the answer.
@@ -136,6 +138,41 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
 
   [The guide to the four stages](docs/reading.md) explains what each stage asks and the grammar it
   requires, for Hebrew and Greek.
+* **Making a deck** starts with three questions: the text, what to train (*Reading*, *Vocabulary* or
+  *Grammar*) and the name. Then come the steps: *Words* (which words, and where in the Bible), *Forms*, *Test* (grammar
+  decks) and *Study*. Each step only offers what fits the choices before it: a deck of nouns has no
+  tenses to choose or to test, and a step with nothing to choose is left out. The number of words in
+  the deck is shown all the time, and you can save at any step.
+* **Learning grammar.** A *Grammar* deck trains parsing in Hebrew, Aramaic and
+  Greek.
+  * *Which forms*: choose language, part of speech and frequency rank (all by default), and then verbal
+    stem, tense, verb class (I-nun, II-waw, III-he, …), state, pronominal suffix and passages; for Greek
+    tense, voice, mood and verb class.
+    *Common forms only* makes a smaller deck: the most frequent forms that together make up 90% of the
+    words chosen (counted for each part of speech), e.g. 66 instead of 168 forms of III-he verbs without suffix.
+  * *What is tested*: choose the features to ask, e.g. part of speech, person, gender, number, stem, tense, verb class,
+    lexeme, state, case, or the person, gender and number of the suffix. A noun is not asked its tense, and words with
+    nothing to parse, such as conjunctions, are only in decks that test the part of speech.
+    There you mark the part of speech first, and then the boxes for the one you chose appear.
+  * *Answering*: click the right box for each feature (1st, 2nd, 3rd, unknown), or show the answer and rate yourself as in Anki.
+    *Unknown* is right when the form doesn't show the feature, e.g. the person of an infinitive. With
+    boxes to mark, everything must be right; otherwise the card counts as forgotten, and you see what was wrong.
+  * *Forms with several parsings*: תִּקְטֹל can be 2nd masculine or 3rd feminine singular. Vocab then says
+    which features the context decides. If the clause isn't enough, *Give a hint* marks one feature that
+    settles it (e.g. masculine), so that you can work out the rest. There is no hint if it would be the whole answer, e.g. absolute or construct. After the
+    answer you see what else the form can be, and whether your answer would fit it elsewhere.
+  * A card is a grammatical form, e.g. qal wayyiqtol 3rd person masculine singular of a III-he verb, and
+    each review shows it in another word from the text. The answer says how often the form occurs, in
+    any word, in the texts chosen. New forms come in a mixed order that you can't predict: common
+    forms are likelier, but 1st, 2nd and 3rd person, for example, come about equally often. Decks that
+    test the same features share their progress.
+
+  Verb classes follow the letters of the root (הלך and לקח are not treated as I-yod or I-nun, though they
+  are inflected like them); a verb can have several, e.g. נטה I-nun and III-he. A deck has only the
+  verbs that belong to the chosen classes completely: with III-he alone you get בנה, but not נטה, which needs
+  both I-nun and III-he. A word with a pronominal suffix has the state *with
+  suffix*. Nouns whose gender the BHSA leaves open, like many cases of אֶרֶץ, are left out when the
+  gender is tested.
 * **Explain this card.** After each answer, *Explain this card* (the light bulb) asks an AI: in a Reading deck what was wrong in
   your transliteration, otherwise how the form comes from its lexeme. The arrow on the button chooses
   where:
@@ -154,13 +191,16 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
   own glosses are kept.
 * **Statistics.** Your overall progress (study streak, reviews over the last 30 days and those
   due in the next 30), and a card for each language you study (Hebrew, Greek) with a bar for
-  *Reading* and one for *Vocabulary* (how much of the text you know). *Details* has three
+  *Reading*, one for *Grammar* (the average progress of your grammar decks) and one for
+  *Vocabulary* (how much of the text you know). *Details* has these
   blocks: *Reading*, with the cards learned in each of the four stages, over all reading decks;
+  *Grammar*, with your progress in each grammar deck, where common forms count for more than rare
+  ones;
   *Vocabulary*, with how much you know of each book and your progress per deck; and the
   language's reviews over the last and next 30 days. As in Anki, learned
   words are split into *young* and *mature* (an interval of 21 days or more), with retention
-  for each. Reading reviews count towards the streak and the overall charts; letters and
-  syllables are not counted as words learned.
+  for each. Reading and grammar reviews count towards the streak and the overall charts; letters,
+  syllables and forms are not counted as words learned.
 * **Daily reminder.** *File → Daily reminder…* shows a notification at a time you choose when
   you have words to review, even when Vocab is closed, and again every 3 hours (until 21:00)
   while words are still waiting; once you have studied, the reminders stop. If the computer is

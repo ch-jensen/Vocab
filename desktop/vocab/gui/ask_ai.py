@@ -5,7 +5,7 @@ from the database; the AI is asked to explain them, not to work them out."""
 
 from __future__ import annotations
 
-from .. import script
+from .. import grammar, script
 from ..answers import AnswerResult
 from ..session import StudyItem
 from ..store import Store
@@ -42,7 +42,36 @@ def question(store: Store, item: StudyItem, given: str | None = None,
     self-graded decks), `result` how it was marked."""
     if item.is_script:
         return _reading(item, given, result)
+    if item.is_grammar:
+        return _grammar(store, item, given, result, gloss_language)
     return _gloss(store, item, given, result, gloss_language)
+
+
+def _grammar(store: Store, item: StudyItem, given: str | None, result: AnswerResult | None,
+             gloss_language: str) -> str:
+    text = {"Hebrew": "Biblical Hebrew", "Aramaic": "Biblical Aramaic"}.get(
+        item.language, "New Testament Greek")
+    form = next(w.form for w in item.clause if w.node == item.node)
+    clause = "".join(w.form + w.trailer for w in item.clause).strip()
+    lines = [f"I am learning to parse {text}.",
+             f"I had to parse {form} in {item.reference}: {clause}",
+             "The correct answer is: " + "; ".join(f"{q.label}: {q.answer_text}" for q in item.questions),
+             f"Lexeme: {item.voc_lex_utf8} ({item.gloss or 'no gloss'}). "
+             f"Parsing: {parsing(store.word(item.node))}"]
+    if item.others:
+        lines.append("The same spelling can elsewhere be: " + "; or ".join(
+            t for o in item.others[:3] if (t := grammar.parsing_text(item.questions, o)))
+            + ". Say briefly how the context decides here.")
+    lines += _mine(given, result)
+    if any(grammar.UNKNOWN in q.answer for q in item.questions):
+        lines.append("('Unknown' means that the form doesn't show the feature.)")
+    if given and result is not None and not result.correct:
+        lines.append("Explain how I can see from the form what I got wrong.")
+    else:
+        lines.append("Explain which parts of the form show this parsing.")
+    if gloss_language != "English":
+        lines.append(f"Please answer in {gloss_language}.")
+    return "\n".join([*lines, _TRUST.format("correct answer and the parsing")])
 
 
 def _reading(item: StudyItem, given: str | None, result: AnswerResult | None) -> str:

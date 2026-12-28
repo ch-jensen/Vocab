@@ -63,7 +63,7 @@ YOUNG_TIP = (f"<b>Young</b>: learned words with an interval under {stats.MATURE_
 class StackedBar(QWidget):
     """One bar: mature (dark), young (light) and the rest (track), 2 px apart."""
 
-    def __init__(self, mature: int, young: int, total: int, parent=None):
+    def __init__(self, mature: float, young: float, total: float, parent=None):
         super().__init__(parent)
         self.mature, self.young, self.total = mature, young, max(total, 1)
         self.setFixedHeight(10)
@@ -108,9 +108,9 @@ def legend() -> QWidget:
 
 
 def progress_table(headers: list[str], rows: list[tuple[str, int, int, int]],
-                   unit: str = "") -> QTableWidget:
+                   unit: str = "", notes: list[str] | None = None) -> QTableWidget:
     """Rows of (name, mature, young, total) with a two-part bar per row; the numbers
-    are shown when the mouse is over the row."""
+    (and the row's note) are shown when the mouse is over the row."""
     table = QTableWidget(len(rows), 2)
     table.setHorizontalHeaderLabels(headers)
     table.verticalHeader().setVisible(False)
@@ -131,6 +131,8 @@ def progress_table(headers: list[str], rows: list[tuple[str, int, int, int]],
                     else f"{known} of {total} ({mature} mature)")
         else:
             text = "–"
+        if notes:
+            text += f"\n{notes[r]}"
         table.item(r, 0).setToolTip(text)
         holder.setToolTip(text)
     table.setFixedHeight(min(table.verticalHeader().length() + table.horizontalHeader().height() + 4,
@@ -209,9 +211,23 @@ def reading_figures(s: stats.ReadingSummary) -> QLabel:
     return figures
 
 
+def grammar_figures(s: stats.GrammarSummary) -> QLabel:
+    forms = "1 form" if s.learned == 1 else f"{s.learned} forms"
+    decks_text = "1 deck" if len(s.decks) == 1 else f"{len(s.decks)} decks"
+    figures = QLabel(f"{forms} learned ({s.mature} mature) · {s.learning} in learning · "
+                     f"{decks_text} · {s.reviews_30d} reviews in the last 30 days")
+    figures.setObjectName("muted")
+    figures.setWordWrap(True)
+    return figures
+
+
+def grammar_share_text(s: stats.GrammarSummary) -> str:
+    return "learned in your grammar deck" if len(s.decks) == 1 else "learned, the average of your grammar decks"
+
+
 def vocabulary_figures(store: Store, corpus: str, s: stats.Summary) -> QLabel:
-    n_decks = sum(1 for d in decks.list_decks(store)                  # word decks: not reading
-                  if d.config.corpus == corpus and d.config.kind != "script")
+    n_decks = sum(1 for d in decks.list_decks(store)                  # word decks only
+                  if d.config.corpus == corpus and d.config.kind == "vocabulary")
     reviews_30 = sum(n for _, n in stats.reviews_per_day(store, 30, corpus=corpus, reading=False))
     words = "1 word" if s.learned == 1 else f"{s.learned} words"
     decks_text = "1 deck" if n_decks == 1 else f"{n_decks} decks"
@@ -231,11 +247,12 @@ def share_line(name: str, share: float, mature: float, of_what: str) -> QLabel:
 
 
 class LanguageCard(QFrame):
-    """A brief overview of one language: a bar for learning to read it and one for the
-    vocabulary of its text (each only once begun), with a button to the details of both."""
+    """A brief overview of one language: a bar for learning to read it, one for its grammar
+    and one for the vocabulary of its text (each only once begun), with a button to the
+    details of them all."""
 
     def __init__(self, store: Store, corpus: str, reading: stats.ReadingSummary,
-                 words: stats.Summary, on_details, parent=None):
+                 grammar: stats.GrammarSummary, words: stats.Summary, on_details, parent=None):
         super().__init__(parent)
         self.setObjectName("tile")
         self.corpus = corpus
@@ -252,14 +269,22 @@ class LanguageCard(QFrame):
         self.box.setContentsMargins(14, 10, 14, 12)
         self.box.addLayout(top)
 
-        self.reading_bar = self.vocabulary_bar = None
+        self.reading_bar = self.grammar_bar = self.vocabulary_bar = None
         if reading.started:
             self.reading_bar = StackedBar(reading.mature, reading.learned - reading.mature,
                                           reading.total)
             self._add("Reading", reading.learned / reading.total, reading.mature / reading.total,
                       "of the cards learned", self.reading_bar, reading_figures(reading))
-        if words.started:
+        if grammar.started:
             if reading.started:
+                self.box.addSpacing(8)
+            share, mature = grammar.share, grammar.mature_share
+            self.grammar_bar = StackedBar(100 * mature, 100 * (share - mature), 100)
+            self.grammar_bar.setToolTip(f"Mature {100 * mature:.1f}% · young {100 * (share - mature):.1f}%")
+            self._add("Grammar", share, mature, grammar_share_text(grammar),
+                      self.grammar_bar, grammar_figures(grammar))
+        if words.started:
+            if reading.started or grammar.started:
                 self.box.addSpacing(8)
             cov = stats.coverage_detail(store, corpus)
             self.vocabulary_bar = StackedBar(cov.mature, cov.known - cov.mature, cov.words)
@@ -350,9 +375,10 @@ class StatsPage(ScrollPage):
         self.cards = []
         for corpus in corpora_in_database(self.store):
             reading = stats.reading_summary(self.store, corpus)
+            grammar = stats.grammar_summary(self.store, corpus)
             words = stats.summary(self.store, corpus=corpus)
-            if reading.started or words.started:
-                self.cards.append(LanguageCard(self.store, corpus, reading, words,
+            if reading.started or grammar.started or words.started:
+                self.cards.append(LanguageCard(self.store, corpus, reading, grammar, words,
                                                self.details_requested.emit))
                 lay.addWidget(self.cards[-1])
         if not self.cards:
@@ -369,9 +395,9 @@ class StatsPage(ScrollPage):
 
 
 class CorpusStatsPage(ScrollPage):
-    """Detailed statistics for one language, in three blocks: the stages of learning to
-    read it, the vocabulary of its text (figures, books, decks), and the reviews of both
-    over the last and next 30 days. Reading and vocabulary only once begun."""
+    """Detailed statistics for one language, in blocks: the stages of learning to read it,
+    its grammar decks, the vocabulary of its text (figures, books, decks), and all its
+    reviews over the last and next 30 days. The first three only once begun."""
 
     finished = Signal()
 
@@ -393,6 +419,9 @@ class CorpusStatsPage(ScrollPage):
         reading = stats.reading_summary(self.store, self.corpus)
         if reading.started:
             self._reading(self._block("Reading"), reading)
+        grammar = stats.grammar_summary(self.store, self.corpus)
+        if grammar.started:
+            self._grammar(self._block("Grammar"), grammar)
         words = stats.summary(self.store, corpus=self.corpus)
         if words.started:
             self._vocabulary(self._block("Vocabulary"), words)
@@ -417,6 +446,16 @@ class CorpusStatsPage(ScrollPage):
             ["Stage", "Cards learned"],
             [(f"{p.stage}. {p.name.capitalize()}", p.mature, p.young, p.total) for p in s.stages]))
 
+    def _grammar(self, lay: QVBoxLayout, s: stats.GrammarSummary) -> None:
+        lay.addWidget(share_line("", s.share, s.mature_share, grammar_share_text(s)))
+        lay.addWidget(grammar_figures(s))
+        lay.addWidget(subheading("Decks"))
+        lay.addWidget(progress_table(
+            ["Deck", "Forms learned, by how often they occur"],
+            [(p.name, p.coverage.mature, p.coverage.known - p.coverage.mature, p.coverage.words)
+             for p in s.decks], unit="%",
+            notes=[f"{p.learned} of {p.total} forms learned ({p.mature} mature)" for p in s.decks]))
+
     def _vocabulary(self, lay: QVBoxLayout, s: stats.Summary) -> None:
         corpus = self.corpus
         cov = stats.coverage_detail(self.store, corpus)
@@ -432,7 +471,7 @@ class CorpusStatsPage(ScrollPage):
 
         lay.addWidget(subheading("Decks"))
         progress = [stats.deck_progress(self.store, d) for d in decks.list_decks(self.store)
-                    if d.config.corpus == corpus and d.config.kind != "script"]
+                    if d.config.corpus == corpus and d.config.kind == "vocabulary"]
         if progress:
             lay.addWidget(progress_table(["Deck", "Words learned"],
                                          [(p.name, p.mature, p.young, p.total) for p in progress]))

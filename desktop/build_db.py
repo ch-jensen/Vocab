@@ -35,6 +35,8 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from vocab import forms
+
 SCHEMA_VERSION = 3
 
 BHSA_FEATURES = (
@@ -618,6 +620,7 @@ def main(argv=None) -> None:
 
     apply_corrections(con, args.corrections)
     build_plans(con)
+    print(f"{forms.store(con)} forms for grammar decks")
     meta = {
         "schema_version": str(SCHEMA_VERSION),
         "bhsa_version": args.version,

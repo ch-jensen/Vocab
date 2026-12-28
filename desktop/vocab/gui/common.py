@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 from PySide6.QtGui import QFont
 
+from ..grammar import POS_LABELS  # noqa: F401 (re-exported)
 from ..store import day_start
 
 # Fonts with full support for Hebrew vowels and cantillation, best first.
@@ -20,14 +21,6 @@ GREEK_FONTS = ["SBL Greek", "Gentium Plus", "Gentium Book Plus", "Cardo", "Noto 
 GREEK_LABELS = {"middlepassive": "middle/passive", "p1": "1st person", "p2": "2nd person",
                 "p3": "3rd person"}
 
-POS_LABELS = {
-    "subs": "noun", "verb": "verb", "adjv": "adjective", "advb": "adverb",
-    "prep": "preposition", "conj": "conjunction", "nmpr": "proper noun",
-    "art": "article", "prps": "personal pronoun", "prde": "demonstrative pronoun",
-    "prin": "interrogative pronoun", "inrg": "interrogative particle",
-    "nega": "negative", "intj": "interjection",
-    "pron": "pronoun", "num": "numeral",          # Greek (N1904)
-}
 
 TENSE_LABELS = {
     "perf": "qatal (perfect)", "impf": "yiqtol (imperfect)", "wayq": "wayyiqtol",

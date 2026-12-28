@@ -1095,7 +1095,8 @@ def test_ask_ai_after_an_answer(app, store, monkeypatch):
     page.chat_actions["chatgpt"].trigger()
     assert opened == ["https://chatgpt.com/"] and "Paste it in ChatGPT," in page.ask_note.text()
     text = QGuiApplication.clipboard().text()
-    assert "I wrote: run (wrong)" in text and "verb, qal" in text and page.item.voc_lex_utf8 in text
+    from vocab.gui.common import stem_label                   # (the word shown is chosen at random)
+    assert "I wrote: run (wrong)" in text and f"verb, {stem_label(page.item.stem)}" in text and page.item.voc_lex_utf8 in text
     page.ask_btn.click()                                 # remembered
     assert len(opened) == 2
     page.chat_actions["copy"].trigger()                  # only copies
@@ -1144,3 +1145,64 @@ def test_ask_ai_questions(store):
     node = store.con.execute("SELECT node FROM bhsa.words WHERE mood = 'participle' AND tense = 'aorist' "
                              "AND voice = 'passive' ORDER BY node LIMIT 1").fetchone()[0]
     assert parsing(store.word(node)).startswith("verb, aorist, passive, participle, ")
+
+
+def test_order_of_the_decks(app, store):
+    """Decks are moved by dragging; the order is kept."""
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+    from vocab.gui.app import MainWindow
+    for name in "CABD":
+        decks.create_deck(store, name, DeckConfig(plan_id="hebrew-frequency", passages=[decks.Passage("Jona")]))
+    win = MainWindow(store)
+    win.resize(900, 700)
+    win.show()
+    app.processEvents()
+    home = win.home
+
+    def names():
+        app.processEvents()
+        shown = [c.deck.name for c in sorted(home.cards, key=lambda c: c.y())]
+        assert shown == [c.deck.name for c in home.cards] == [d.name for d in home._decks]
+        return "".join(shown)
+
+    def saved():
+        return "".join(d.name for d in decks.list_decks(store))
+    assert names() == "ABCD" == saved()                                  # by name at first
+
+    def mouse(card, kind, y, buttons=Qt.LeftButton):
+        """The mouse at a height in the list."""
+        at = QPointF(home.deck_list.mapToGlobal(home.deck_list.rect().topLeft())) + QPointF(200, y)
+        button = Qt.NoButton if kind == QEvent.MouseMove else Qt.LeftButton
+        app.sendEvent(card, QMouseEvent(kind, card.mapFromGlobal(at), at, button, buttons, Qt.NoModifier))
+    a, d = home.cards[0], home.cards[3]
+    middle = lambda card: card.geometry().center().y()
+    mouse(a, QEvent.MouseButtonPress, middle(a))
+    mouse(a, QEvent.MouseMove, middle(a) + 2)                            # not yet a drag
+    assert not a.dragging
+    mouse(a, QEvent.MouseMove, middle(home.cards[2]) + 3)
+    assert a.dragging and names() == "BCAD" and saved() == "ABCD"
+    home.auto_refresh()                                                  # not while dragging
+    assert home.cards[2] is a
+    mouse(a, QEvent.MouseMove, middle(home.cards[1]) - 3)
+    assert names() == "BACD"
+    mouse(a, QEvent.MouseButtonRelease, middle(a), Qt.NoButton)
+    assert not a.dragging and not home.drag_timer.isActive() and saved() == "BACD"
+    assert home.selected_deck().name == "A"
+    mouse(d, QEvent.MouseButtonPress, middle(d))                         # up, beyond the top
+    mouse(d, QEvent.MouseMove, -50)
+    mouse(d, QEvent.MouseButtonRelease, -50, Qt.NoButton)
+    assert names() == "DBAC" == saved() and home.selected_deck().name == "D"
+    # New decks come last; a renamed one stays; a deleted one leaves no place behind.
+    last = decks.create_deck(store, "0", DeckConfig(plan_id="hebrew-frequency"))
+    b = decks.get_deck(store, "B")
+    b.name = "Z"
+    decks.update_deck(store, b)
+    home.refresh()
+    assert names() == "DZAC0"
+    decks.set_deck_order(store, [last.deck_id] + [x.deck_id for x in decks.list_decks(store)][:-1])
+    decks.delete_deck(store, last.deck_id)
+    decks.create_deck(store, "New", DeckConfig(plan_id="hebrew-frequency"))      # the same number again
+    home.refresh()
+    assert names() == "DZACNew"
+    win.close()
