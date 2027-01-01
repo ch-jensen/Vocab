@@ -58,9 +58,22 @@ def store(con: sqlite3.Connection) -> int:
     return len(rows)
 
 
+def _stored(con: sqlite3.Connection) -> bool:
+    return con.execute("SELECT 1 FROM bhsa.sqlite_master WHERE name = 'word_forms'").fetchone() is not None
+
+
+def lexeme_stems(con: sqlite3.Connection) -> frozenset[tuple[str, str]]:
+    """(lex_id, stem) of all askable words: from the stored forms, which are far fewer."""
+    cur = con.cursor()
+    cur.row_factory = None
+    return frozenset(cur.execute(
+        "SELECT lex_id, stem FROM bhsa.word_forms" if _stored(con)
+        else f"SELECT DISTINCT lex_id, stem FROM bhsa.words w WHERE {ASKABLE}"))
+
+
 def load(con: sqlite3.Connection, corpus: str) -> Iterator[WordForm]:
     """The stored forms; grouped now if the database was built before they were stored."""
-    if not con.execute("SELECT 1 FROM bhsa.sqlite_master WHERE name = 'word_forms'").fetchone():
+    if not _stored(con):
         yield from group(con, corpus, "bhsa")
         return
     cur = con.cursor()

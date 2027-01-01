@@ -25,6 +25,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import NamedTuple
 
+from . import forms
 from .forms import ASKABLE
 from .store import Store, day_start, ts
 
@@ -380,9 +381,7 @@ def _plan_positions(con: sqlite3.Connection, plan_id: str) -> dict[str, int]:
 
 def _askable_stems(con: sqlite3.Connection) -> frozenset:
     """(lex_id, stem) pairs with at least one occurrence that can be asked."""
-    return _cached(con, ("askable",), lambda: frozenset(
-        (r[0], r[1]) for r in con.execute(
-            f"SELECT DISTINCT lex_id, stem FROM bhsa.words w WHERE {ASKABLE}")))
+    return _cached(con, ("askable",), lambda: forms.lexeme_stems(con))
 
 
 def _glossed(con: sqlite3.Connection, gloss_language: str) -> set[str]:

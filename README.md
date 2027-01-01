@@ -91,7 +91,7 @@ later the same day, and the app tells you when.
 
 **Typed answers** accept any of the listed glosses, ignore text in parentheses and a leading "to",
 and forgive small typos. They are rated by correctness and speed: a wrong answer counts as *Again*,
-a slow or misspelt one as *Hard*, a quick one as *Easy*. In **self-graded mode** you show the answer
+a slow or misspelt one as *Hard*, a quick one as *Easy* (long answers get more time). In **self-graded mode** you show the answer
 and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follows at once.
 
 ## Features
@@ -132,7 +132,7 @@ and choose Again, Hard, Good or Easy yourself (keys 1–4); the next word follow
      without near-identical forms, to transliterate whole: וַיֹּאמֶר *wayyōʾmer*, הָאָרֶץ *hāʾāreṣ*, αὐτοῦ *autou*.
      (Hebrew: only words whose transliteration the points settle.)
 
-  Cards come in order of frequency. A stage opens once everything in the stage before it is
+  Letters come in the order of the alphabet, other cards in order of frequency. A stage opens once everything in the stage before it is
   learned, i.e. has left learning, and the earlier cards keep coming back for review; students
   who know a stage can start at a later one.
 

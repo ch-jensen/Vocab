@@ -35,7 +35,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from vocab import forms
+from vocab import forms, script
 
 SCHEMA_VERSION = 3
 
@@ -636,6 +636,7 @@ def main(argv=None) -> None:
     con.executemany("INSERT INTO meta VALUES (?,?)", meta.items())
     con.executescript(INDEXES)
     con.commit()
+    print(f"{script.store_units(str(args.out))} cards for reading decks")
     con.execute("ANALYZE")
     con.execute("VACUUM")
     con.close()

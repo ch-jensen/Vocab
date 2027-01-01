@@ -718,9 +718,10 @@ class DeckEditor(QDialog):
             self.stage.setCurrentIndex(max(self.stage.findData(cfg.start_stage), 0))
             self.stage.currentIndexChanged.connect(self._changed)
             sf.addRow("Start at stage", self.stage)
-            sf.addRow("", muted("Students who already know a stage can start at a later one. Cards come "
-                                "in order of frequency; a stage opens when everything in the stage "
-                                "before it is learned; its cards keep coming back for review."))
+            sf.addRow("", muted("Students who already know a stage can start at a later one. Letters "
+                                "come as in the alphabet, other cards in order of frequency. A stage "
+                                "opens when everything in the stage before it is learned; its cards "
+                                "keep coming back for review."))
         sf.addRow("Answer", self.mode)
         if cfg.kind != "script":                   # letters have no glosses
             sf.addRow("Gloss language", self.gloss)

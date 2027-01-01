@@ -79,6 +79,13 @@ def test_stored_forms(store, corpus):
     assert list(forms.load(store.con, corpus)) == list(forms.group(store.con, corpus, "bhsa"))
 
 
+def test_lexeme_stems(store, monkeypatch):
+    """The words that can be asked about, from the stored forms or from the words."""
+    stored = forms.lexeme_stems(store.con)
+    monkeypatch.setattr(forms, "_stored", lambda _con: False)
+    assert stored and stored == forms.lexeme_stems(store.con)
+
+
 def test_selection(store):
     def forms(**kw):
         return [grammar.form_of(k) for k in decks.deck_cards(store.con, config(**kw))]
@@ -133,7 +140,6 @@ def test_answering(store):
     item = session.next_item()
     out = session.tick(item, right(item), 9000)
     assert out.result.correct and out.rating == Rating.Good
-    assert session.reference_ms() == 6000                              # typed glosses: untouched
 
 
 def test_frequency_of_the_form(store):

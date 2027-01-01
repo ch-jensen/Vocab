@@ -5,14 +5,21 @@ from __future__ import annotations
 import re
 import statistics
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from fsrs import Rating
+if TYPE_CHECKING:                  # build_db.py runs without fsrs
+    from fsrs import Rating
 
-# Default reference time before the user has a history (milliseconds).
+# Default reference time before the user has a history (milliseconds), for an answer of
+# DEFAULT_LENGTH letters, and how much longer it takes for each letter more.
 DEFAULT_REFERENCE_MS = 6000
+DEFAULT_LENGTH = 5
+DEFAULT_MS_PER_LETTER = 250
+MAX_MS_PER_LETTER = 1500
+HISTORY = 200            # the recent answers the reference time is taken from
 MIN_REFERENCE_MS, MAX_REFERENCE_MS = 2000, 20000
 SLOW_FACTOR = 2.0   # slower than 2 x reference time -> Hard
-FAST_FACTOR = 0.5   # faster than 0.5 x reference time -> Easy
+FAST_FACTOR = 0.6   # faster than 0.6 x reference time -> Easy
 
 _LEADING = re.compile(r"^(to|the|a|an)\s+")
 
@@ -84,11 +91,27 @@ def check_answer(answer: str, glosses: list[str]) -> AnswerResult:
     return AnswerResult(False)
 
 
-def reference_time(durations_ms: list[int]) -> float:
-    """The user's typical time for a correct answer (median of recent ones)."""
-    if len(durations_ms) < 10:
-        return DEFAULT_REFERENCE_MS
-    return min(max(statistics.median(durations_ms), MIN_REFERENCE_MS), MAX_REFERENCE_MS)
+def ms_per_letter(history: list[tuple[int, int]]) -> float:
+    """How much longer the user takes for each letter more: the median over all pairs
+    of answers of different length (Theil-Sen), which a few long pauses don't disturb."""
+    if len(history) < 50:
+        return DEFAULT_MS_PER_LETTER
+    slopes = [(ms2 - ms1) / (n2 - n1) for i, (ms1, n1) in enumerate(history)
+              for ms2, n2 in history[i + 1:] if n1 != n2]
+    if len(slopes) < 500:                         # (nearly) all of the same length
+        return DEFAULT_MS_PER_LETTER
+    return min(max(statistics.median(slopes), 0), MAX_MS_PER_LETTER)
+
+
+def reference_time(history: list[tuple[int, int]], length: int) -> float:
+    """The user's typical time for a correct answer of `length` letters, from recent ones
+    (milliseconds, letters): a long answer takes longer to type, not to remember."""
+    per_letter = ms_per_letter(history)
+    if len(history) < 10:
+        typical = DEFAULT_REFERENCE_MS + per_letter * (length - DEFAULT_LENGTH)
+    else:
+        typical = statistics.median(ms - per_letter * n for ms, n in history) + per_letter * length
+    return min(max(typical, MIN_REFERENCE_MS), MAX_REFERENCE_MS)
 
 
 def rating_for(result: AnswerResult, duration_ms: int, reference_ms: float,
@@ -98,6 +121,7 @@ def rating_for(result: AnswerResult, duration_ms: int, reference_ms: float,
     Wrong -> Again. Correct with a typo or slow -> Hard. Fast -> Easy (but never
     on the first time a word is seen). Otherwise Good.
     """
+    from fsrs import Rating
     if not result.correct:
         return Rating.Again
     if result.typo or duration_ms > SLOW_FACTOR * reference_ms:
