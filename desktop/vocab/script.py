@@ -11,12 +11,14 @@ frequent words, transliterated whole. New cards of a
 stage are only introduced once every card of the stages before it has been
 learned (see `learned` and `gate`).
 
-Everything is computed from the pointed text in the database the first time it
-is needed, so no extra data is stored.
+Everything follows from the pointed text. Reading every word takes some ten seconds, so
+build_db.py does it once and stores the result in the vocabulary database (the table
+script_units; see `store_units`). After a change to the rules here, build it again.
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
 import sqlite3
@@ -932,44 +934,84 @@ _data: dict[tuple[str, str], dict[str, UnitData]] = {}
 
 
 def unit_data(con: sqlite3.Connection, corpus: str) -> dict[str, UnitData]:
-    """unit_id -> frequency and example words, counted once per run from the text."""
+    """unit_id -> frequency and example words, as stored by build_db.py; counted from
+    the text (once per run) if the database was built before they were stored."""
     db = next((r[2] for r in con.execute("PRAGMA database_list") if r[1] == "bhsa"), "")
     key = (db, corpus)
     if key not in _data:
-        counts: dict[str, list[int]] = {}
-        for node, form in written_words(con, corpus):
-            entry = counts.get(form)
-            if entry is None:
-                counts[form] = [node, 1]
-            else:
-                entry[1] += 1
-        result = {u.unit_id: UnitData(0, [], {}) for u in UNITS[corpus]}
-        found: dict[str, list[tuple[int, int, int, int, str]]] = defaultdict(list)
-        for form, (node, n) in counts.items():
-            seen = set()
-            for start, end, unit in units_in(corpus, form):
-                result[unit.unit_id].freq += n
-                if unit.unit_id not in seen:         # one example per form
-                    seen.add(unit.unit_id)
-                    found[unit.unit_id].append((n, node, start, end, form))
-        transliterated = {u.unit_id for u in UNITS[corpus] if u.transliterated}
-        for unit_id, rows in found.items():
-            rows.sort(key=lambda r: (-r[0], r[1]))
-            data = result[unit_id]
-            if unit_id in transliterated:
-                # Syllables: each written once (וַיֹּ is in many words); its most frequent word.
-                seen_syllables: set[str] = set()
-                rows = [r for r in rows if not (r[4][r[2]:r[3]] in seen_syllables
-                                                or seen_syllables.add(r[4][r[2]:r[3]]))]
-            if unit_id == "write-qamets-hatuf":       # as many long (הָֽיְתָה) as hatuf (חָכְמָה)
-                rows = [r for r in rows if METEG in r[4]][:EXAMPLES // 2] \
-                    + [r for r in rows if METEG not in r[4]][:EXAMPLES // 2]
-            for n, node, start, end, form in rows[:EXAMPLES]:
-                data.examples.append((node, form, n))
-                data.spans[node] = (start, end)
-        result.update(_word_data(con, corpus, counts))
-        _data[key] = result
+        _data[key] = _stored_units(con, corpus) or compute_units(con, corpus)
     return _data[key]
+
+
+def _stored_units(con: sqlite3.Connection, corpus: str) -> dict[str, UnitData]:
+    if not con.execute("SELECT 1 FROM bhsa.sqlite_master WHERE name = 'script_units'").fetchone():
+        return {}
+    result = {}
+    for unit_id, freq, text in con.execute(
+            "SELECT unit_id, freq, examples FROM bhsa.script_units WHERE corpus = ? ORDER BY rowid",
+            (corpus,)):
+        rows = json.loads(text)
+        result[unit_id] = UnitData(freq, [(node, form, n) for node, form, n, _s, _e in rows],
+                                   {node: (start, end) for node, _f, _n, start, end in rows})
+    return result
+
+
+def store_units(db: str) -> int:
+    """Write the table script_units to a vocabulary database, replacing an earlier one."""
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("ATTACH DATABASE ? AS bhsa", (db,))
+        corpora = [r[0] for r in con.execute("SELECT DISTINCT corpus FROM bhsa.lexemes")]
+        rows = [(corpus, unit_id, d.freq,
+                 json.dumps([(node, form, n, *d.spans[node]) for node, form, n in d.examples],
+                            ensure_ascii=False))
+                for corpus in corpora for unit_id, d in compute_units(con, corpus).items()]
+        con.execute("DROP TABLE IF EXISTS bhsa.script_units")
+        con.execute("CREATE TABLE bhsa.script_units (corpus TEXT NOT NULL, unit_id TEXT NOT NULL, "
+                    "freq INTEGER NOT NULL, "
+                    "examples TEXT NOT NULL)   -- JSON: [[node, form, count, start, end], ...]")
+        con.executemany("INSERT INTO bhsa.script_units VALUES (?, ?, ?, ?)", rows)
+        con.commit()
+        return len(rows)
+    finally:
+        con.close()
+
+
+def compute_units(con: sqlite3.Connection, corpus: str) -> dict[str, UnitData]:
+    """The data of every unit, from the text."""
+    counts: dict[str, list[int]] = {}
+    for node, form in written_words(con, corpus):
+        entry = counts.get(form)
+        if entry is None:
+            counts[form] = [node, 1]
+        else:
+            entry[1] += 1
+    result = {u.unit_id: UnitData(0, [], {}) for u in UNITS[corpus]}
+    found: dict[str, list[tuple[int, int, int, int, str]]] = defaultdict(list)
+    for form, (node, n) in counts.items():
+        seen = set()
+        for start, end, unit in units_in(corpus, form):
+            result[unit.unit_id].freq += n
+            if unit.unit_id not in seen:         # one example per form
+                seen.add(unit.unit_id)
+                found[unit.unit_id].append((n, node, start, end, form))
+    transliterated = {u.unit_id for u in UNITS[corpus] if u.transliterated}
+    for unit_id, rows in found.items():
+        rows.sort(key=lambda r: (-r[0], r[1]))
+        data = result[unit_id]
+        if unit_id in transliterated:
+            # Syllables: each written once (וַיֹּ is in many words); its most frequent word.
+            seen_syllables: set[str] = set()
+            rows = [r for r in rows if not (r[4][r[2]:r[3]] in seen_syllables
+                                            or seen_syllables.add(r[4][r[2]:r[3]]))]
+        if unit_id == "write-qamets-hatuf":       # as many long (הָֽיְתָה) as hatuf (חָכְמָה)
+            rows = [r for r in rows if METEG in r[4]][:EXAMPLES // 2] \
+                + [r for r in rows if METEG not in r[4]][:EXAMPLES // 2]
+        for n, node, start, end, form in rows[:EXAMPLES]:
+            data.examples.append((node, form, n))
+            data.spans[node] = (start, end)
+    result.update(_word_data(con, corpus, counts))
+    return result
 
 
 _FINAL_FORMS = str.maketrans("ךםןףץς", "כמנפצσ")
@@ -1046,15 +1088,17 @@ def stages(corpus: str) -> set[int]:
 
 
 def plan(con: sqlite3.Connection, corpus: str, start_stage: int = 1) -> list[CardKey]:
-    """The cards of a script deck in the order they are introduced: by stage,
-    then the most frequent first. Stages before `start_stage` are left out (the
+    """The cards of a script deck in the order they are introduced: by stage, the
+    letters as in the alphabet (a final form after its letter), the other stages with
+    the most frequent first. Stages before `start_stage` are left out (the
     learner knows them already), and so are units that never occur."""
     data = unit_data(con, corpus)
     units = [u for u in UNITS[corpus] if data[u.unit_id].freq and u.stage >= start_stage]
     if start_stage <= 4:
         units += [word_unit(unit_id[len(WORD_PREFIX):]) for unit_id in data
                   if unit_id.startswith(WORD_PREFIX)]
-    units.sort(key=lambda u: (u.stage, -data[u.unit_id].freq, u.unit_id))
+    # (UNITS has the letters in the order of the alphabet, and sorting keeps it.)
+    units.sort(key=lambda u: (1,) if u.stage == 1 else (u.stage, -data[u.unit_id].freq, u.unit_id))
     return [card_key(corpus, u) for u in units]
 
 

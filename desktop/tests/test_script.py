@@ -2,6 +2,7 @@
 
 import random
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 from fsrs import Rating
@@ -96,7 +97,15 @@ def test_letter_decks(store):
     hebrew = decks.deck_cards(store.con, DeckConfig(kind="script"))
     greek = decks.deck_cards(store.con, DeckConfig(kind="script", corpus="n1904"))
     assert len(hebrew) == 28 + 15 + 7 + 300 and len(greek) == 25 + 11 + 3 + 300
-    assert hebrew[0].lex_id == "script:hbo:alef" and greek[0].lex_id == "script:grc:nu"
+    assert hebrew[0].lex_id == "script:hbo:alef" and greek[0].lex_id == "script:grc:alpha"
+    # Letters as in the alphabet, a final form after its letter.
+    names = [k.lex_id.rsplit(":", 1)[1] for k in hebrew]
+    assert names[:5] == ["alef", "bet", "gimel", "dalet", "he"] and names[27] == "tav"
+    assert names[10:15] == ["kaf", "final-kaf", "lamed", "mem", "final-mem"]
+    assert [k.lex_id.rsplit(":", 1)[1] for k in greek[:3]] == ["alpha", "beta", "gamma"]
+    # The other stages: the most frequent first.
+    often = [script.frequency(store.con, k) for k in hebrew if script.stage_of(k) == 2]
+    assert often == sorted(often, reverse=True)
     assert all(script.is_script(k.lex_id) for k in hebrew + greek)
 
 
@@ -105,14 +114,14 @@ def test_letter_items(store):
     clock = Clock(datetime(2026, 3, 2, 10, 0, tzinfo=UTC))
     s = session(store, DeckConfig(kind="script", corpus="n1904", new_per_day=3), clock)
     item = s.next_item()
-    assert item.is_script and item.language == "Greek" and item.gloss == "nu · n"
+    assert item.is_script and item.language == "Greek" and item.gloss == "alpha · a"
     form = item.clause[0].form
     start, end = item.part
-    assert form[start:end] == "ν" and item.reference
-    assert not script.check_answer(item.key, "n").correct      # the sound is not enough
-    assert s.answer(item, "nu", 3000).rating == Rating.Good
+    assert script.strip_accents(form[start:end].lower())[0] in "αἀἁὰάἄἅἂἃ" and item.reference
+    assert not script.check_answer(item.key, "a").correct      # the sound is not enough
+    assert s.answer(item, "alpha", 3000).rating == Rating.Good
     item = s.next_item()
-    assert s.answer(item, "beta", 3000).rating == Rating.Again
+    assert s.answer(item, "gamma", 3000).rating == Rating.Again
 
     hebrew = session(store, DeckConfig(kind="script", new_per_day=3), clock, "Hebrew").next_item()
     form = hebrew.clause[0].form
@@ -321,6 +330,48 @@ def test_long_hireq_and_qibbuts_are_accepted():
     assert not right("lī", "lî") and not right("hū", "hû")          # yod and vav: a circumflex
     assert not right("dawiḏ", "dāwiḏ")                              # other vowels stay exact
     assert not right("tī", "ti", "n1904")
+
+
+@pytest.mark.parametrize("corpus", ["bhsa", "n1904"])
+def test_stored_units(store, corpus):
+    """What build_db.py stored is what the rules make of the text: if they have been
+    changed, the database must be built again."""
+    stored, computed = script._stored_units(store.con, corpus), script.compute_units(store.con, corpus)
+    assert stored, "run build_db.py again"
+    assert list(stored) == list(computed)
+    changed = [u for u in computed if stored[u] != computed[u]]
+    assert not changed, f"run build_db.py again: {changed}"
+
+
+def test_reading_decks_open_without_reading_the_whole_text(store, monkeypatch):
+    """It takes some ten seconds, and the front page counts the cards of every deck."""
+    def compute(*_args):
+        raise AssertionError("computed from the text")
+    monkeypatch.setattr(script, "_data", {})
+    monkeypatch.setattr(script, "compute_units", compute)
+    for corpus in script.UNITS:
+        assert script.plan(store.con, corpus)
+
+
+def test_database_without_stored_units(store, monkeypatch):
+    monkeypatch.setattr(script, "_data", {})
+    monkeypatch.setattr(script, "_stored_units", lambda *_args: {})
+    monkeypatch.setattr(script, "compute_units", lambda _con, corpus: {"computed": corpus})
+    assert script.unit_data(store.con, "bhsa") == {"computed": "bhsa"}
+
+
+def test_usual_time_of_each_kind_of_answer(store):
+    """Names, transliterations and glosses take their time from answers of the same kind."""
+    clock = Clock(datetime(2026, 1, 5, 9, tzinfo=UTC))
+    names = session(store, DeckConfig(kind="script"), clock)
+    item = names.next_item()
+    for _ in range(12):
+        names.answer(item, item.expected[0], 2500)
+    assert names.reference_ms(item, item.expected[0]) == 2500
+    syllable = next(k for k in script.plan(store.con, "bhsa") if script.stage_of(k) == 2)
+    other = SimpleNamespace(is_script=True, key=syllable)
+    assert names.reference_ms(other, "abcde") == 6000                  # no answers of this kind yet
+    assert names.reference_ms(SimpleNamespace(is_script=False, key=None), "abcde") == 6000
 
 
 def test_words_of_stage_4_are_varied(store):

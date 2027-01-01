@@ -441,11 +441,23 @@ class StudySession:
         return out
 
     # --- answering ---------------------------------------------------------
-    def reference_ms(self) -> float:
+    def reference_ms(self, item: StudyItem, text: str) -> float:
+        """The user's typical time for a right answer as long as `text`, from answers of
+        the same kind: glosses, names of letters, or transliterations (whose signs take
+        longer to type)."""
         rows = self.con.execute(
-            "SELECT duration_ms FROM reviews WHERE mode = 'typed' AND correct = 1 "
-            "AND duration_ms IS NOT NULL ORDER BY reviewed_at DESC LIMIT 100").fetchall()
-        return answers.reference_time([r[0] for r in rows])
+            "SELECT r.duration_ms, r.answer, c.lex_id, c.stem FROM reviews r JOIN cards c USING (card_id) "
+            "WHERE r.mode = 'typed' AND r.correct = 1 AND r.duration_ms IS NOT NULL "
+            f"AND r.answer <> '' AND c.lex_id {'' if item.is_script else 'NOT '}LIKE '{script.PREFIX}%' "
+            "ORDER BY r.reviewed_at DESC LIMIT ?", (answers.HISTORY * (2 if item.is_script else 1),))
+        history = [(r[0], len(r[1].strip())) for r in rows
+                   if not item.is_script or self._transliterated(CardKey(r[2], r[3]))
+                   == self._transliterated(item.key)]
+        return answers.reference_time(history[:answers.HISTORY], len(text.strip()))
+
+    @staticmethod
+    def _transliterated(key: CardKey) -> bool:
+        return script.unit_of(key)[1].transliterated
 
     def answer(self, item: StudyItem, text: str, duration_ms: int) -> Outcome:
         """Record a typed answer; the rating is derived from correctness and time."""
@@ -453,7 +465,7 @@ class StudySession:
             result = script.check_answer(item.key, text, item.expected)
         else:
             result = answers.check_answer(text, item.expected)
-        rating = answers.rating_for(result, duration_ms, self.reference_ms(), item.is_new)
+        rating = answers.rating_for(result, duration_ms, self.reference_ms(item, text), item.is_new)
         return self._record(item, rating, duration_ms, "typed", text, result)
 
     def tick(self, item: StudyItem, given: grammar.Answers, duration_ms: int) -> Outcome:

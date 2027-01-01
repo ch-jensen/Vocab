@@ -23,8 +23,9 @@ look up a rule, and for teachers who want to know what has to be taught before e
 
 * **A card is a sign or a rule, not a fixed example.** The card for qamets shows רָ one time and שָׁ
   the next. The student learns to read the sign wherever it occurs. (In stage 4 a card is one word.)
-* **All words come from the Hebrew Bible (BHSA) or the New Testament (Nestle 1904).** Within a stage,
-  the most frequent cards come first.
+* **All words come from the Hebrew Bible (BHSA) or the New Testament (Nestle 1904).** The
+  letters come in the order of the alphabet, each final form right after its letter; in the other
+  stages the most frequent cards come first.
 * **A stage opens when every card of the stage before it is learned**, that is, has left learning.
   The earlier cards keep coming back for review. A student who already knows a stage can start at a
   later one (*Start at stage* in the deck's settings).

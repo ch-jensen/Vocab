@@ -60,8 +60,10 @@ stem that has a gloss: qal, piel, hifil, hitpael, nifal, pual, hofal, then the r
 review state is shared by all decks, so a word learned in one deck counts in every other deck.
 Each review shows a different attested occurrence in its clause.
 
-**Ratings.** Wrong → Again; correct with a typo, or slower than 2 × your median time → Hard;
-faster than 0.5 × your median time → Easy (never on a word's first showing); otherwise Good.
+**Ratings.** Wrong → Again; correct with a typo, or slower than 2 × your usual time → Hard;
+faster than 0.6 × your usual time → Easy (never on a word's first showing); otherwise Good.
+Your usual time depends on the length of the answer, since a long one takes longer to type. It comes
+from your last 200 right answers of the same kind (`reference_time` in `answers.py`).
 Self-grading (`study --self`) works like Anki's "show answer" mode.
 
 **Not yet done.** Fitting FSRS parameters to a user's own history (the `fsrs_parameters` meta
@@ -261,6 +263,9 @@ The database (schema 3) holds two corpora, built by `build_db.py`:
   smallest clause with 4–30 words, otherwise the sentence or a 30-word window of it.
 * **Statistics** are per corpus: a card each on the statistics page, with coverage per book on
   its *Details* page. Deck cards show the corpus as a label (`CORPUS_LABELS` in `decks.py`).
+* **Worked out in advance:** the grammatical forms (`word_forms`, see `forms.py`) and the cards and
+  examples of the reading decks (`script_units`, see `script.py`) take seconds to work out, so they
+  are stored. After a change to those rules, build the database again (the tests say so).
 * **Decks** have a `corpus` (`bhsa` or `n1904`). Greek decks filter by tense, voice and mood (verbs
   only); Hebrew decks by stem, tense and suffix. Proper nouns get `sp = 'nmpr'` as in the BHSA.
 

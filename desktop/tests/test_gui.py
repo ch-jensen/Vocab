@@ -1038,9 +1038,9 @@ def test_reading_deck_in_editor_and_study(app, store):
     assert page.item.is_script and "letter" in page.answer.placeholderText()
     assert page.lexeme_hint.isHidden() and page.clause.isHidden() and not page.word.isHidden()
     assert page.word.text() == page.item.clause[0].form and not page.word.coloured_path().isEmpty()
-    page.answer.setText("nu")
+    page.answer.setText("alpha")
     page._enter()
-    assert "Correct" in page.feedback.text() and "nu · n" in page.feedback.text()
+    assert "Correct" in page.feedback.text() and "alpha · a" in page.feedback.text()
     assert "Edit gloss" not in page.facts.text() and "New Testament" in page.facts.text()
 
 

@@ -8,8 +8,8 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, Q
                                QTextBrowser, QVBoxLayout)
 
 from .. import __version__
-from ..answers import (DEFAULT_REFERENCE_MS, FAST_FACTOR, MAX_REFERENCE_MS, MIN_REFERENCE_MS,
-                       SLOW_FACTOR)
+from ..answers import (DEFAULT_LENGTH, DEFAULT_REFERENCE_MS, FAST_FACTOR, HISTORY, MAX_REFERENCE_MS,
+                       MIN_REFERENCE_MS, SLOW_FACTOR)
 from ..optimize import MIN_REVIEWS
 from ..stats import MATURE_DAYS
 from ..store import APP_ROOT, DAY_ROLLOVER_HOUR
@@ -103,10 +103,11 @@ words).</p>
       <td><b>Easy</b> (never the first time you see a word)</td></tr>
   <tr><th>Right otherwise</th><td><b>Good</b></td></tr>
 </table>
-<p>The time runs from when the word appears until you press Enter. <i>Your usual time</i> is the
-median of your last 100 right typed answers, so it adapts to how fast you read and type. Until
-you have 10 of them, Vocab assumes {DEFAULT_REFERENCE_MS / 1000:g} seconds; it always stays
-between {MIN_REFERENCE_MS / 1000:g} and {MAX_REFERENCE_MS / 1000:g} seconds.</p>
+<p>The time runs from when the word appears until you press Enter. <i>Your usual time</i> is
+taken from your last {HISTORY} right typed answers, so it adapts to how fast you read and type. It
+is longer for a long answer than for a short one, since typing takes time too. Glosses, the names
+of letters and transliterations each have their own. Until you have 10 answers, Vocab assumes
+{DEFAULT_REFERENCE_MS / 1000:g} seconds for {DEFAULT_LENGTH} letters; it always stays between {MIN_REFERENCE_MS / 1000:g} and {MAX_REFERENCE_MS / 1000:g} seconds.</p>
 
 <h2>Rating yourself</h2>
 <p>In self-rated mode you show the answer and choose <b>Again</b> (forgot it), <b>Hard</b>,
